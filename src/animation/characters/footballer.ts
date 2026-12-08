@@ -81,6 +81,10 @@ export const OG = {
   Applaud: 11,
   HandsOnHips: 12,
   PointSky: 13,
+  Protest: 14,
+  Appeal: 15,
+  Innocent: 16,
+  Confront: 17,
   Whistle: 20,
   Point: 21,
   Indirect: 22,
@@ -502,7 +506,8 @@ export class Footballer implements PlayerVisual {
         case Anim.Fallen: {
           rate = 16;
           // Knocked down: the tumble, a moment on the ground, then the recorded get-up (face down → up).
-          if (t < 0.72) this.gf('gf_trip_hard', (t / 0.72) * this.gfDur('gf_trip_hard'));
+          if (s.injured) this.gf('gf_trip_hard', Math.min(t / 0.72, 1) * this.gfDur('gf_trip_hard'));
+          else if (t < 0.72) this.gf('gf_trip_hard', (t / 0.72) * this.gfDur('gf_trip_hard'));
           else if (t < 0.8) this.gf('gf_getup_front', 0);
           else this.gf('gf_getup_front', ((t - 0.8) / 0.55) * this.gfDur('gf_getup_front'));
           break;
@@ -828,6 +833,16 @@ export class Footballer implements PlayerVisual {
       this.armPose('r', { hand: [0.42, -0.5, 0.72], elbow: [0.7, -1, 0] }, w);
     }
 
+    // Holding an opponent: the near arm reaches for his shirt (the pull the referee has to spot).
+    if (s.holding && s.holdX !== undefined) {
+      const side = (s.holdX ?? 0) >= 0 ? 'l' : 'r';
+      const p = this.rootPoint(s.holdX ?? 0, s.holdY ?? 1.25, s.holdZ ?? 0.5);
+      vB.copy(p);
+      this.aim(`upperarm_${side}`, `lowerarm_${side}`, vB, 0.9);
+      this.aim(`lowerarm_${side}`, `hand_${side}`, vB, 0.8);
+      this.rot('spine_01', X, 0.12);
+    }
+
     // Arm posture from the simulation (the same arms the handball detection uses): spread to block,
     // raised in a jump. Not during recorded actions, which carry their own arm motion.
     if (s.anim === Anim.Locomotion || s.anim === Anim.GkReady) {
@@ -993,6 +1008,37 @@ export class Footballer implements PlayerVisual {
     const px = s.pointX ?? 0,
       pz = s.pointZ ?? 1;
     switch (g) {
+      case OG.Protest: {
+        // Arms out, palms up, a shrug that repeats: "what was that?".
+        const k = still ? 0.5 : 0.5 + 0.5 * Math.sin((age + off) * 4.2);
+        this.armPose('l', { hand: [0.55 + 0.1 * k, -0.15 + 0.12 * k, 0.55], elbow: [0.6, -1, 0] }, w * 0.9);
+        this.armPose('r', { hand: [0.55 + 0.1 * k, -0.15 + 0.12 * k, 0.55], elbow: [0.6, -1, 0] }, w * 0.9);
+        this.rot('spine_02', X, 0.06 * w);
+        this.rot('neck_01', X, -0.1 * w);
+        break;
+      }
+      case OG.Appeal: {
+        // One arm straight up, asking for the decision.
+        this.armPose('r', { hand: [0.15, 0.97, 0.12], elbow: [1, 0, 0] }, w * 0.95);
+        this.rot('neck_01', X, -0.12 * w);
+        break;
+      }
+      case OG.Innocent: {
+        // Both hands up at shoulder height, palms out: "I never touched him".
+        this.armPose('l', { hand: [0.42, 0.42, 0.45], elbow: [0.9, -0.6, 0] }, w * 0.9);
+        this.armPose('r', { hand: [0.42, 0.42, 0.45], elbow: [0.9, -0.6, 0] }, w * 0.9);
+        this.rot('spine_02', X, -0.08 * w);
+        break;
+      }
+      case OG.Confront: {
+        // Chest out, arms forward and low, leaning in.
+        const k = still ? 0 : 0.5 + 0.5 * Math.sin((age + off) * 5.1);
+        this.armPose('l', { hand: [0.3, -0.2 + 0.1 * k, 0.75], elbow: [0.5, -1, -0.2] }, w * 0.85);
+        this.armPose('r', { hand: [0.3, -0.2 + 0.1 * (1 - k), 0.75], elbow: [0.5, -1, -0.2] }, w * 0.85);
+        this.rot('spine_02', X, 0.12 * w);
+        this.rot('neck_01', X, -0.1 * w);
+        break;
+      }
       case OG.ArmsUp: {
         const sway = still ? 0 : 0.035 * Math.sin((age + off) * 3.1);
         this.armPose('l', { hand: [0.28, 0.86 + sway, 0.18], elbow: [1, 0.1, -0.4] }, w * 0.9);

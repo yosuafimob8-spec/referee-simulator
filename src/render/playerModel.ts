@@ -244,6 +244,13 @@ export interface PoseInput {
   armL?: number;
   armR?: number;
   armUp?: number;
+  /** Lying injured (no get-up). */
+  injured?: boolean;
+  /** Holding an opponent: his chest position in the root frame (+z forward, +x the character's left). */
+  holdX?: number;
+  holdY?: number;
+  holdZ?: number;
+  holding?: boolean;
   /** Optional reach target in model space (goalkeeper hands towards the ball). */
   reach: { x: number; y: number; z: number } | null;
 }

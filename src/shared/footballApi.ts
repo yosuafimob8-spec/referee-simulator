@@ -194,7 +194,7 @@ interface IncidentBase {
   status: 'open' | 'penalised' | 'advantage' | 'dismissed' | 'expired';
 }
 
-export type FoulKind = 'tackle' | 'slideTackle' | 'trip' | 'push' | 'secondTouch';
+export type FoulKind = 'tackle' | 'slideTackle' | 'trip' | 'push' | 'holding' | 'secondTouch';
 export type FoulSeverity = 'careless' | 'reckless' | 'excessive';
 
 export interface FoulEvent extends IncidentBase {
@@ -208,6 +208,45 @@ export interface FoulEvent extends IncidentBase {
   /** Promising attack / denied obvious goal-scoring opportunity flags (engine estimates). */
   context: { promisingAttack: boolean; dogso: boolean; advantagePossible: boolean };
   suggestion: { restart: RestartDecision; severity: FoulSeverity; card: CardColor | null };
+  /** Holding / shirt pull only: how long, how much the opponent was slowed (m/s), and whether away from the ball. */
+  holding?: { duration: number; slowdown: number; offBall: boolean; pulledDown: boolean };
+}
+
+/** Simulation (diving): a player went down without contact. */
+export interface DiveEvent extends IncidentBase {
+  type: 'dive';
+  playerId: number;
+  team: TeamSide;
+  /** The opponent he went down "against", how close that opponent came, and seconds since any real contact. */
+  facts: { nearestId: number; nearestDistance: number; contact: false; lastContactAgo: number; insidePenaltyArea: boolean };
+  suggestion: { restart: RestartDecision; card: CardColor };
+}
+
+/** A player is injured and stays down (after a hard foul or collision). */
+export interface InjuryEvent extends IncidentBase {
+  type: 'injury';
+  playerId: number;
+  team: TeamSide;
+  /** Incident that caused it, if any. */
+  causeId: number | null;
+  severity: 'knock' | 'serious';
+  suggestion: { stopPlay: boolean };
+}
+
+/** Players squaring up after a stoppage; `violent` when someone shoved an opponent (violent conduct). */
+export interface ConfrontationEvent extends IncidentBase {
+  type: 'confrontation';
+  playerIds: number[];
+  instigatorId: number | null;
+  violent: boolean;
+  victimId: number | null;
+  suggestion: { cards: Array<{ playerId: number; card: CardColor }> };
+}
+
+/** The referee blew the whistle with no decision yet (`RefereeCommands.whistle`): the ball is dead. */
+export interface WhistleEvent extends IncidentBase {
+  type: 'whistle';
+  suggestion: { restart: RestartDecision };
 }
 
 export interface OffsideEvent extends IncidentBase {
@@ -272,7 +311,48 @@ export interface BallOutEvent extends IncidentBase {
   suggestion: { restart: RestartDecision };
 }
 
-export type IncidentEvent = FoulEvent | OffsideEvent | HandballEvent | CollisionEvent | GoalEvent | BallOutEvent;
+export type IncidentEvent =
+  | FoulEvent
+  | OffsideEvent
+  | HandballEvent
+  | CollisionEvent
+  | GoalEvent
+  | BallOutEvent
+  | DiveEvent
+  | InjuryEvent
+  | ConfrontationEvent
+  | WhistleEvent;
+
+/**
+ * What the referee may be shown about an incident: who, where, when and the replay window — never the
+ * engine's reading of it (suggestion, likelyOffence, contact flags, severity). Use this for anything the
+ * player-referee sees; keep the full IncidentEvent for scoring the decision afterwards.
+ */
+export interface IncidentEvidence {
+  id: number;
+  type: IncidentEvent['type'];
+  time: number;
+  minute: number;
+  half: 0 | 1 | 2;
+  at: Vec2Like;
+  replayWindow: { from: number; to: number };
+  /** Players involved (offender/victim, offside player and passer, …), without saying who did what wrong. */
+  playerIds: number[];
+}
+
+/** Players' visible reactions (the animation already shows them; this is for sound, camera and scoring). */
+export type ReactionKind = 'appeal' | 'protest' | 'innocent' | 'crowdReferee' | 'confront' | 'cardDismay' | 'celebrateDecision';
+export interface PlayerReaction {
+  kind: ReactionKind;
+  playerIds: number[];
+  team: TeamSide;
+  /** 0..1: how strongly (a wrong decision draws a bigger protest). */
+  intensity: number;
+  /** Incident the reaction is about, if any. */
+  incidentId: number | null;
+  /** For reactions to a decision: whether the decision matched the facts (the engine's reading). */
+  decisionCorrect: boolean | null;
+}
 
 // ---------------------------------------------------------------------------------------------------------
 // Notifications that are not incidents
@@ -294,6 +374,8 @@ export interface EngineNotifications {
   kick: { playerId: number; kind: string; speed: number };
   whistle: { kind: 'short' | 'long' | 'final' };
   fullTime: { score: [number, number] };
+  /** Players react visibly (appeals, protests, crowding the referee, confrontations, card reactions). */
+  reaction: PlayerReaction;
   /** A RefereeCommand was refused (wrong phase, unknown incident...). */
   commandRejected: { command: string; reason: string };
 }
@@ -315,6 +397,12 @@ export interface CommandResult {
 export interface RefereeCommands {
   /** Kick-off (start of each half and after a goal) — manual mode waits for this whistle. */
   whistleKickoff(): CommandResult;
+  /**
+   * Blow the whistle now, before deciding what for. The ball is dead (phase `awaitingDecision`) and a
+   * WhistleEvent is opened: then call `penalise(id)` on an open incident, `showCard`, or
+   * `confirmRestart(whistleId, restart)` (default: drop ball). Returns the WhistleEvent id in `reason`.
+   */
+  whistle(): CommandResult;
   /** Stop play for an incident and award its suggested restart (or `override`). */
   penalise(incidentId: number, override?: Partial<RestartDecision>): CommandResult;
   /** Play advantage on a foul/handball incident. If the advantage does not materialise call penalise() later. */
@@ -332,6 +420,8 @@ export interface RefereeCommands {
   showCard(playerId: number, card: CardColor, reason: string, restart?: RestartDecision): CommandResult;
   /** End the current half (half-time / full time). Only when MatchClock.regulationOver is true unless `force`. */
   endPeriod(force?: boolean): CommandResult;
+  /** Where the (player) referee stands, so players can come to protest / crowd him. Not a decision. */
+  setRefereePosition(x: number, z: number): CommandResult;
 }
 
 // ---------------------------------------------------------------------------------------------------------

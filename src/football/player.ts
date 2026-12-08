@@ -163,6 +163,19 @@ export class Player {
   blockStance = 0;
   /** Simulation time of the last ball–arm contact (one contact is one incident). */
   handTouchTime = -10;
+  /** Opponent this player is holding (shirt pull / grapple), or -1; seconds left; when it started. */
+  holdingId = -1;
+  holdLeft = 0;
+  holdStart = 0;
+  /** Held by an opponent this step (slows the player down). */
+  heldBy = -1;
+  /** Per-player traits (0..1, from the seed): readiness to foul cynically, and to go down easily. */
+  aggression = 0.5;
+  diver = 0.2;
+  /** Last body contact with an opponent (simulation time), for dive facts. */
+  lastContactTime = -10;
+  /** Injured: stays down until play is stopped (or recovers); seconds of treatment left once play stops. */
+  injured = false;
 
   constructor(
     readonly id: number,

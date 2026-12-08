@@ -5,6 +5,8 @@
  * under the terms of the Eclipse Public License 2.0,
  * which is available at https://www.eclipse.org/legal/epl-2.0/.
  *
+ * Modified 2026 for Referee Simulator: arm posture, injuries and holding passed to the animation.
+ *
  * SPDX-License-Identifier: EPL-2.0
  */
 
@@ -19,7 +21,7 @@ import * as THREE from 'three';
 import { Match } from '../football/match';
 import { Anim } from '../football/player';
 import { TeamIdentity } from '../football/teams';
-import { FLAG_BALL, FLAG_HUMAN, FLAG_SPRINT, Frame, PF, P_STRIDE, snapAlpha } from '../football/frames';
+import { FLAG_BALL, FLAG_HUMAN, FLAG_INJURED, FLAG_SPRINT, Frame, PF, P_STRIDE, snapAlpha } from '../football/frames';
 import { Stadium, TimeOfDay, createSky } from './stadium';
 import { buildEnvironment, EnvironmentSetup, SurfaceTextures } from './environment';
 import { Kit, PlayerRig, PoseInput } from './playerModel';
@@ -560,6 +562,17 @@ export class MatchView {
       ps.armL = lerp(A[o + PF.ArmL], Bp[o + PF.ArmL], alpha);
       ps.armR = lerp(A[o + PF.ArmR], Bp[o + PF.ArmR], alpha);
       ps.armUp = lerp(A[o + PF.ArmUp], Bp[o + PF.ArmUp], alpha);
+      ps.injured = (flags & FLAG_INJURED) !== 0;
+      const hold = Bp[o + PF.HoldTarget];
+      ps.holding = hold >= 0 && hold < this.playerPos.length;
+      if (ps.holding) {
+        const hp = this.playerPos[hold];
+        const hx = hp.x - x,
+          hz = hp.z - z;
+        ps.holdX = hx * sf - hz * cf;
+        ps.holdY = 1.25;
+        ps.holdZ = hx * cf + hz * sf;
+      }
       ps.reach = reach;
       const tAnim = performance.now();
       if ('frozen' in rig) (rig as { frozen: boolean }).frozen = this.freezeAnimation;
