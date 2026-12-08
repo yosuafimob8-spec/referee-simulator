@@ -1,12 +1,12 @@
 {
   "5v5": {
-    "msPerStep": 0.0727,
-    "gcEventsPer10kSteps": 44,
-    "gcMs": 48.1
+    "msPerStep": 0.086,
+    "gcEventsPer10kSteps": 41,
+    "gcMs": 75.8
   },
   "11v11": {
-    "msPerStep": 0.0807,
-    "gcEventsPer10kSteps": 34,
-    "gcMs": 10.4
+    "msPerStep": 0.0753,
+    "gcEventsPer10kSteps": 36,
+    "gcMs": 12.7
   }
 }

@@ -5,6 +5,8 @@
  * under the terms of the Eclipse Public License 2.0,
  * which is available at https://www.eclipse.org/legal/epl-2.0/.
  *
+ * Modified 2026 for Referee Simulator: arm posture state (handball detection).
+ *
  * SPDX-License-Identifier: EPL-2.0
  */
 
@@ -148,6 +150,17 @@ export class Player {
   /** Seconds left on a temporary reaction gesture (near miss, save); 0 = held until cleared. */
   gestureTime = 0;
   lastSprint = false;
+
+  // --- Referee Simulator additions (arm posture, for handball geometry and animation) ---
+  /** Arm spread away from the body, 0 = natural silhouette … 1 = fully extended sideways (left / right arm). */
+  armL = 0;
+  armR = 0;
+  /** Arms raised above the shoulders (jumping, appeals), 0..1. */
+  armUp = 0;
+  /** Per-player habit (0..1): how readily this player spreads the arms when blocking (set from the seed). */
+  armHabit = 0.5;
+  /** Seconds left of a blocking stance chosen by the AI (arms out to make the body bigger). */
+  blockStance = 0;
 
   constructor(
     readonly id: number,

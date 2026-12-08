@@ -5,6 +5,8 @@
  * under the terms of the Eclipse Public License 2.0,
  * which is available at https://www.eclipse.org/legal/epl-2.0/.
  *
+ * Modified 2026 for Referee Simulator: arm posture fields in the frame.
+ *
  * SPDX-License-Identifier: EPL-2.0
  */
 
@@ -15,7 +17,7 @@ import { Match } from './match';
  * frames, which lets it interpolate between fixed steps and play back replays
  * from a ring buffer with no access to live simulation objects.
  */
-export const P_STRIDE = 18;
+export const P_STRIDE = 21;
 /** Offsets of each per-player field within its P_STRIDE block of `Frame.players`. */
 export const PF = {
   X: 0,
@@ -37,6 +39,10 @@ export const PF = {
   KickFoot: 16,
   /** Celebration / reaction gesture (src/sim/celebration.ts). */
   Gesture: 17,
+  /** Arm posture (Referee Simulator): left / right spread and raised arms, 0..1 (handball geometry). */
+  ArmL: 18,
+  ArmR: 19,
+  ArmUp: 20,
 } as const;
 /** Bit flags in the {@link PF.Flags} slot: human-controlled, has the ball, sprinting. */
 export const FLAG_HUMAN = 1;
@@ -89,6 +95,9 @@ export class Frame {
       P[o + PF.TouchFoot] = p.touchFoot;
       P[o + PF.KickFoot] = p.kickFoot;
       P[o + PF.Gesture] = p.gesture;
+      P[o + PF.ArmL] = p.armL;
+      P[o + PF.ArmR] = p.armR;
+      P[o + PF.ArmUp] = p.armUp;
     }
   }
 

@@ -5,6 +5,9 @@
  * under the terms of the Eclipse Public License 2.0,
  * which is available at https://www.eclipse.org/legal/epl-2.0/.
  *
+ * Modified 2026 for Referee Simulator: arm posture and ball–arm contact (handball facts), player
+ * collision events, push and trip fouls. Detection only — decisions stay in Match / the referee.
+ *
  * SPDX-License-Identifier: EPL-2.0
  */
 
@@ -43,7 +46,11 @@ export interface WorldEvents {
   deflect: { playerId: number; speed: number };
   tackle: { tacklerId: number; victimId: number | null; won: boolean; slide: boolean };
   /** A foul, with the physical facts of the challenge (the match's rules engine judges severity). */
-  foul: { offenderId: number; victimId: number; x: number; z: number; slide: boolean; fromBehind: number; tacklerSpeed: number };
+  foul: { offenderId: number; victimId: number; x: number; z: number; slide: boolean; fromBehind: number; tacklerSpeed: number; kind?: 'tackle' | 'slideTackle' | 'trip' | 'push' };
+  /** The ball struck a player's arm or hand (facts only; Match / the referee judge Law 12 handball). */
+  handTouch: { playerId: number; arm: 'left' | 'right'; ballHeight: number; armExtension: number; ballSpeed: number; distanceFromKick: number; x: number; z: number };
+  /** Two opponents' bodies came into contact (emitted once when the contact begins). */
+  collision: { a: number; b: number; impulse: number; x: number; z: number; ballNearby: boolean; down: number | null };
   /** Any contact with the ball by a player (dribble touches, kicks, tackles, saves). Used by offside and second-touch rules. */
   ballTouch: { playerId: number };
   save: { keeperId: number; caught: boolean; speed: number };
@@ -63,6 +70,15 @@ export interface LastKick {
 }
 
 const predBuf = new Float32Array(3 * 200);
+const armA = new Vec3();
+const armB = new Vec3();
+
+/** Chance that a missed standing tackle catches the carrier's leg (plus more from behind). */
+export const TRIP_CHANCE = 0.3;
+/** Closing speed (m/s) above which a body contact from behind/side can knock a player off balance. */
+export const CHARGE_SPEED = 3.6;
+/** Arm geometry (m), scaled by nothing: shoulder height/width and the hand in natural / spread / raised poses. */
+export const ARM = { shoulderY: 1.45, shoulderLat: 0.2, natural: [0.24, 0.86, 0.04], spread: [0.8, 1.38, 0.12], up: [0.32, 2.18, 0.05], radius: 0.065 } as const;
 
 /** Players, ball and their physical interactions for one match. See the module comment for the step order. */
 export class World {
@@ -78,6 +94,13 @@ export class World {
   /** Team considered in possession (persists through passes). */
   possessionTeam: TeamId | null = null;
   lastKick: LastKick | null = null;
+  /**
+   * Referee Simulator contact model (arm postures with ball–arm contact, trips on missed tackles, charges).
+   * On for Standard (11v11) rules; off keeps Open Clutch XI's Arcade small-sided games exactly as tuned.
+   */
+  extendedContact = false;
+  /** Opponent pairs currently in body contact (row-major id × id), for collision begin events. */
+  private contactPairs = new Uint8Array(0);
   /** When set, only this player may touch the ball (set pieces). */
   restrictTouchTo: number | null = null;
   /** How a held ball is carried. */
@@ -144,6 +167,7 @@ export class World {
     if (c0) this.carrierIntent.set(commands[c0.id].move.x, commands[c0.id].move.z);
     this.assistCarrier(commands);
     for (const p of this.players) p.move(commands[p.id], dt, this.controllerId === p.id);
+    this.updateArms(dt);
     this.resolvePlayerCollisions();
     this.keepPlayersInBounds();
 
@@ -159,6 +183,7 @@ export class World {
     }
     this.keeperSaves();
     this.resolveTackles();
+    this.ballArmCollisions();
     this.ballBodyCollisions();
 
     if (ball.heldBy !== null) {
@@ -899,6 +924,7 @@ export class World {
               slide: false,
               fromBehind: facingDot,
               tacklerSpeed: t.speed,
+              kind: 'tackle',
             });
             continue;
           }
@@ -930,8 +956,21 @@ export class World {
           // Missed: the tackler has committed and is briefly out of the play.
           t.tackleHit = true;
           t.lockTime += slide ? 0.2 : 0.32;
-          if (victim) victim.burst = Math.max(victim.burst, 0.35);
           this.events.emit('tackle', { tacklerId: t.id, victimId: victim?.id ?? null, won: false, slide });
+          // A committed standing tackle that misses the ball can still catch the carrier's standing leg:
+          // a careless trip (Law 12.1). Only when the carrier is right on the tackling foot's line.
+          if (victim && !slide && this.extendedContact) {
+            const legs = pointSegmentDistXZ(victim.pos.x, victim.pos.z, t.pos.x, t.pos.z, t.pos.x + fx * 1.05, t.pos.z + fz * 1.05);
+            const facingDot = Math.cos(victim.facing) * fx + Math.sin(victim.facing) * fz;
+            if (legs.dist < 0.5 && t.speed > 2.2 && this.rng.next() < TRIP_CHANCE + 0.25 * Math.max(0, facingDot)) {
+              victim.setAnim(t.speed > 4.5 ? Anim.Fallen : Anim.Stumble, t.speed > 4.5 ? 1.3 : 0.5);
+              victim.noControl = 0.6;
+              if (this.controllerId === victim.id) this.controllerId = null;
+              this.events.emit('foul', { offenderId: t.id, victimId: victim.id, x: victim.pos.x, z: victim.pos.z, slide: false, fromBehind: facingDot, tacklerSpeed: t.speed, kind: 'trip' });
+              continue;
+            }
+          }
+          if (victim) victim.burst = Math.max(victim.burst, 0.35);
           continue;
         }
       }
@@ -948,7 +987,7 @@ export class World {
             o.noControl = 1.0;
             if (this.controllerId === o.id) this.controllerId = null;
             const behind = Math.cos(o.facing) * fx + Math.sin(o.facing) * fz; // +1 = from behind
-            this.events.emit('foul', { offenderId: t.id, victimId: o.id, x: o.pos.x, z: o.pos.z, slide: true, fromBehind: behind, tacklerSpeed: t.speed });
+            this.events.emit('foul', { offenderId: t.id, victimId: o.id, x: o.pos.x, z: o.pos.z, slide: true, fromBehind: behind, tacklerSpeed: t.speed, kind: 'slideTackle' });
             break;
           }
         }
@@ -1072,6 +1111,12 @@ export class World {
   private resolvePlayerCollisions(): void {
     const ps = this.players;
     const minD = PLAYER.radius * 2;
+    const n = ps.length;
+    if (this.contactPairs.length !== n * n) this.contactPairs = new Uint8Array(n * n);
+    // Age every pair: 2 = touching this step, 1 = touched last step, 0 = apart. A pair is a new contact
+    // only when it was 0, so a lingering contact is reported once.
+    const cp = this.contactPairs;
+    for (let k = 0; k < cp.length; k++) if (cp[k] > 0) cp[k]--;
     for (let i = 0; i < ps.length; i++) {
       const a = ps[i];
       for (let j = i + 1; j < ps.length; j++) {
@@ -1084,6 +1129,7 @@ export class World {
         const d = Math.sqrt(d2);
         const nx = dx / d,
           nz = dz / d;
+        if (a.team !== b.team && !a.sentOff && !b.sentOff) this.contactBegin(a, b, nx, nz, i * ps.length + j);
         const overlap = (minD - d) * 0.5;
         // Heavier push on the player without the ball (ball carrier shields).
         const wa = this.controllerId === a.id ? 0.35 : this.controllerId === b.id ? 0.65 : 0.5;
@@ -1098,6 +1144,186 @@ export class World {
           b.vel.x -= nx * rv * 0.5;
           b.vel.z -= nz * rv * 0.5;
         }
+      }
+    }
+  }
+
+  /** A new body contact between two opponents: report it, and let a hard charge knock the weaker side over. */
+  private contactBegin(a: Player, b: Player, nx: number, nz: number, k: number): void {
+    const was = this.contactPairs[k];
+    this.contactPairs[k] = 2;
+    if (was > 0) return;
+    // Closing speed along the normal (a → b).
+    const closing = (a.vel.x - b.vel.x) * nx + (a.vel.z - b.vel.z) * nz;
+    if (closing < 1.2) return;
+    const ball = this.ball;
+    const near = (p: Player) => hyp(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z) < 2.2 && ball.pos.y < 2.3;
+    const ballNearby = near(a) || near(b);
+    // Who ran into whom: the one moving faster along the normal is the charger.
+    const aIn = a.vel.x * nx + a.vel.z * nz;
+    const bIn = -(b.vel.x * nx + b.vel.z * nz);
+    const charger = aIn >= bIn ? a : b;
+    const target = charger === a ? b : a;
+    // From behind: the charger approaches the target's back (target facing away from the charger).
+    const toTx = target.pos.x - charger.pos.x,
+      toTz = target.pos.z - charger.pos.z;
+    const dl = Math.max(1e-6, hyp(toTx, toTz));
+    const fromBehind = (Math.cos(target.facing) * toTx + Math.sin(target.facing) * toTz) / dl; // +1 = straight from behind
+    let down: number | null = null;
+    const exempt = (p: Player) => p.anim === Anim.Fallen || p.anim === Anim.Dive || p.anim === Anim.Slide || p.isGK;
+    if (this.extendedContact && closing > CHARGE_SPEED && !exempt(target) && !exempt(charger) && fromBehind > -0.2) {
+      // Hard contact: the target loses balance. A shoulder-to-shoulder challenge for the ball at moderate
+      // speed is fair (no foul); a charge into the back, or a reckless one, is a push / charge (Law 12.1).
+      const p = clamp((closing - CHARGE_SPEED) / 3 + Math.max(0, fromBehind) * 0.45, 0, 0.95);
+      if (this.rng.next() < p) {
+        down = target.id;
+        const hard = closing > CHARGE_SPEED + 2;
+        target.setAnim(hard ? Anim.Fallen : Anim.Stumble, hard ? 1.2 : 0.5);
+        target.vel.scale(hard ? 0.35 : 0.6);
+        target.noControl = hard ? 0.9 : 0.4;
+        if (this.controllerId === target.id) this.controllerId = null;
+        const foul = fromBehind > 0.35 || closing > CHARGE_SPEED + 2.6 || !ballNearby;
+        if (foul)
+          this.events.emit('foul', {
+            offenderId: charger.id,
+            victimId: target.id,
+            x: target.pos.x,
+            z: target.pos.z,
+            slide: false,
+            fromBehind,
+            tacklerSpeed: charger.speed,
+            kind: 'push',
+          });
+      }
+    }
+    this.events.emit('collision', { a: a.id, b: b.id, impulse: closing, x: (a.pos.x + b.pos.x) / 2, z: (a.pos.z + b.pos.z) / 2, ballNearby, down });
+  }
+
+  /**
+   * Arm posture (state, not decoration: the handball geometry uses it and the animation shows it).
+   * Natural silhouette by default; arms out for balance in slides and jumps; and a blocking stance
+   * that some defenders adopt when an opponent shapes to shoot or cross close by. Players differ
+   * (`armHabit`): some keep their arms tucked behind the back, others make themselves big.
+   */
+  private updateArms(dt: number): void {
+    const ball = this.ball;
+    const c = this.controller;
+    const k = 1 - Math.exp(-dt * 9);
+    for (const p of this.players) {
+      let l = 0.05,
+        r = 0.05,
+        up = 0;
+      if (p.sentOff) {
+        p.armL = p.armR = p.armUp = 0;
+        continue;
+      }
+      if (p.anim === Anim.Slide) {
+        // The trailing arm goes down and out to support the body.
+        l = 0.75;
+        r = 0.35;
+      } else if (p.anim === Anim.Header || p.y > 0.12) {
+        l = r = 0.55;
+        up = 0.45;
+      } else if (p.anim === Anim.Fallen || p.anim === Anim.Stumble) {
+        l = r = 0.45; // breaking the fall: natural, exempt by context
+      } else if (p.speed > 6.5) {
+        l = r = 0.18; // sprint arm swing stays close to the body
+      }
+      if (this.extendedContact && !p.isGK && c && c.team !== p.team) {
+        const dx = c.pos.x - p.pos.x,
+          dz = c.pos.z - p.pos.z;
+        const d = hyp(dx, dz);
+        // Between the carrier and our goal, close enough to block a shot or cross.
+        const goalX = (-this.attackDir(p.team) * this.pitch.length) / 2;
+        const between = (goalX - c.pos.x) * (p.pos.x - c.pos.x) > 0;
+        if (d < 7 && d > 1.2 && between && p.blockStance <= 0 && this.rng.next() < dt * 1.5 * p.armHabit) p.blockStance = 0.6 + p.armHabit * 0.9;
+      }
+      if (p.blockStance > 0) {
+        p.blockStance -= dt;
+        const s = 0.35 + 0.6 * p.armHabit;
+        l = Math.max(l, s);
+        r = Math.max(r, s * (0.7 + 0.3 * Math.sin(p.id)));
+      }
+      if (ball.heldBy === p.id) l = r = 0.3;
+      p.armL += (l - p.armL) * k;
+      p.armR += (r - p.armR) * k;
+      p.armUp += (up - p.armUp) * k;
+    }
+  }
+
+  /** Hand/arm position (world) for one arm: `side` +1 left, −1 right, in the player's frame (+x forward). */
+  armPoint(p: Player, side: 1 | -1, out: Vec3, shoulder = false): Vec3 {
+    const e = side > 0 ? p.armL : p.armR;
+    let lat: number, y: number, fw: number;
+    if (shoulder) {
+      lat = ARM.shoulderLat;
+      y = ARM.shoulderY;
+      fw = 0;
+    } else {
+      lat = lerp(ARM.natural[0], ARM.spread[0], e);
+      y = lerp(ARM.natural[1], ARM.spread[1], e);
+      fw = lerp(ARM.natural[2], ARM.spread[2], e);
+      lat = lerp(lat, ARM.up[0], p.armUp);
+      y = lerp(y, ARM.up[1], p.armUp);
+    }
+    const fx = Math.cos(p.facing),
+      fz = Math.sin(p.facing);
+    // Left of facing (fx, fz) with y up (right-handed): up × forward = (fz, −fx).
+    const lx = fz,
+      lz = -fx;
+    out.x = p.pos.x + fx * fw + lx * lat * side;
+    out.z = p.pos.z + fz * fw + lz * lat * side;
+    out.y = p.y + y;
+    return out;
+  }
+
+  /** Ball against a player's arm (outside the body cylinder). Deflects the ball and reports the facts. */
+  private ballArmCollisions(): void {
+    const ball = this.ball;
+    if (!this.extendedContact || ball.heldBy !== null) return;
+    if (ball.pos.y < 0.6 || ball.pos.y > 2.6) return;
+    const lk = this.lastKick;
+    for (const p of this.players) {
+      if (p.sentOff || p.id === this.controllerId || p.anim === Anim.Dive) continue;
+      if (!this.canTouch(p) && this.restrictTouchTo !== null) continue;
+      if (lk && lk.playerId === p.id && this.time - lk.time < 0.25) continue;
+      if (hyp(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z) > 1.3) continue;
+      for (const side of [1, -1] as const) {
+        const ext = Math.max(side > 0 ? p.armL : p.armR, p.armUp);
+        if (ext < 0.22) continue; // natural silhouette: inside the body cylinder, handled as a body contact
+        const sh = this.armPoint(p, side, armA, true);
+        const hd = this.armPoint(p, side, armB);
+        const dist = segDist3(ball.pos, sh.x, sh.y, sh.z, hd.x, hd.y, hd.z);
+        if (dist > BALL.radius + ARM.radius) continue;
+        // Contact: push the ball out of the arm and reflect its velocity (arms are soft-ish).
+        const rvx = ball.vel.x - p.vel.x,
+          rvz = ball.vel.z - p.vel.z;
+        const rel = Math.hypot(rvx, ball.vel.y, rvz);
+        const lx = Math.sin(p.facing) * side,
+          lz = -Math.cos(p.facing) * side;
+        const vn = rvx * lx + rvz * lz;
+        if (vn < 0) {
+          ball.vel.x -= 1.45 * vn * lx;
+          ball.vel.z -= 1.45 * vn * lz;
+        } else {
+          ball.vel.x *= 0.55;
+          ball.vel.z *= 0.55;
+        }
+        ball.vel.y *= 0.5;
+        ball.spin.scale(0.3);
+        const fromKick = lk ? hyp(ball.pos.x - lk.fromX, ball.pos.z - lk.fromZ) : 99;
+        this.markTouch(p);
+        this.events.emit('handTouch', {
+          playerId: p.id,
+          arm: side > 0 ? 'left' : 'right',
+          ballHeight: ball.pos.y - p.y,
+          armExtension: ext,
+          ballSpeed: rel,
+          distanceFromKick: fromKick,
+          x: ball.pos.x,
+          z: ball.pos.z,
+        });
+        return;
       }
     }
   }

@@ -5,6 +5,9 @@
  * under the terms of the Eclipse Public License 2.0,
  * which is available at https://www.eclipse.org/legal/epl-2.0/.
  *
+ * Modified 2026 for Referee Simulator: two halves with added time, incident detection separated from
+ * decisions (manual referee mode), handball / collision / push incidents, referee commands.
+ *
  * SPDX-License-Identifier: EPL-2.0
  */
 
@@ -34,6 +37,20 @@ import {
 } from './rules';
 import { Officials } from './officials';
 import { Celebration, CelebrationStyle, GESTURE_FOR, Gesture, chooseCelebration, dejectedGesture, teammateGesture } from './celebration';
+import type {
+  BallOutEvent,
+  CardColor,
+  CollisionEvent,
+  FoulEvent,
+  FoulKind,
+  GoalEvent,
+  HandballEvent,
+  IncidentEvent,
+  OffsideEvent,
+  RefereeMode,
+  RestartDecision,
+  RestartKind,
+} from '../shared/footballApi';
 
 /** Optional sim profiling (performance overlay / benchmark): accumulated AI decision time in ms. */
 /**
@@ -58,7 +75,20 @@ export const PEN_TUNING = {
 
 export const SIM_PROFILE = { enabled: false, aiMs: 0 };
 
-export type Phase = 'kickoff' | 'playing' | 'stoppage' | 'restart' | 'goal' | 'replay' | 'fullTime' | 'penReady' | 'penRunup' | 'penFlight' | 'penResult';
+export type Phase =
+  | 'kickoff'
+  | 'playing'
+  | 'stoppage'
+  | 'restart'
+  | 'goal'
+  | 'replay'
+  | 'fullTime'
+  | 'halfTime'
+  | 'awaitingDecision'
+  | 'penReady'
+  | 'penRunup'
+  | 'penFlight'
+  | 'penResult';
 
 export interface MatchOptions {
   mode: GameMode;
@@ -76,6 +106,20 @@ export interface MatchOptions {
   teamNames?: [string, string];
   /** Rules profile; defaults to Standard for 11v11 and Arcade for 3v3 / 5v5 (see src/sim/rules.ts). */
   rules?: RulesProfileName;
+  /** Formation names per team (see FORMATIONS); default: both teams use the format's standard shape. */
+  formations?: [string, string];
+  /** Number of halves (`duration` is split between them). Default 1 (Open Clutch XI behaviour). */
+  halves?: 1 | 2;
+  /** Real seconds of the half-time break (auto mode; manual mode also waits for the kick-off whistle). */
+  halfTimeBreak?: number;
+  /** Add stoppage time at the end of each half, estimated from time lost. Default false. */
+  addedTime?: boolean;
+  /**
+   * 'auto' (default): the engine rules on every incident, as Open Clutch XI did.
+   * 'manual': the engine only DETECTS incidents; play continues (or waits, for goals and ball out of play)
+   * until the referee decides through the referee commands (refPenalise, refAwardGoal, ...).
+   */
+  refereeMode?: RefereeMode;
 }
 
 /**
@@ -155,7 +199,21 @@ export interface MatchEvents extends WorldEvents {
   advantage: { team: TeamId; outcome: 'playing' | 'calledBack' | 'stands' };
   /** Plain-language description of every referee decision (HUD announcements, screen readers, tests). */
   decision: { text: string };
+  /** An incident was detected (always emitted, in both referee modes). */
+  incident: IncidentEvent;
+  /** An incident's status changed (decided, or expired). */
+  incidentResolved: IncidentEvent;
+  regulationOver: { half: 1 | 2; addedMinutes: number };
+  periodDue: { half: 1 | 2 };
+  halfTime: { score: [number, number] };
+  restartTaken: { kind: RestartKind; team: TeamId; takerId: number };
 }
+
+/** Manual mode: fouls / offsides / handballs stay open for the referee this long (s), then expire. */
+export const INCIDENT_WINDOW = 8;
+/** Seconds of play kept around an incident for review (before, after). */
+export const INCIDENT_REPLAY = { before: 4, after: 2 } as const;
+const isIncidentOpenable = (i: IncidentEvent) => i.type === 'foul' || i.type === 'offside' || i.type === 'handball';
 
 /** Pause after the ball goes out before the restart is set up. */
 export const OUT_DELAY = 0.55;
@@ -233,13 +291,45 @@ export class Match {
   private penTell = 0;
 
   private commands: PlayerCommand[] = [];
-  private pendingRestart: RestartInfo | null = null;
+  /** Restart decided during a stoppage, before players are set up. */
+  pendingRestart: RestartInfo | null = null;
   private pendingPassTeam: TeamId | null = null;
   private pendingPasser: number | null = null;
   private lastSwitchTime = 0;
   private stepCount = 0;
   private practiceOutTimer = 0;
   private winnerTeam: TeamId | null = null;
+
+  // --- Referee Simulator: periods, incidents, manual referee ---
+  readonly refereeMode: RefereeMode;
+  /** Current half (0 before the first kick-off). */
+  half: 0 | 1 | 2 = 0;
+  /** Added time decided for the current half (minutes; 0 until regulation is over). */
+  addedMinutes = 0;
+  /** Match minutes lost to stoppages in the current half. */
+  private lostMinutes = 0;
+  private regulationEmitted = false;
+  private periodDueEmitted = false;
+  private firstKickoffTeam: TeamId = 0;
+  /** Manual mode: kick-off waits for the referee's whistle. */
+  kickoffWhistled = false;
+  /** Every incident of the match (detection order). Open ones are also in `openIncidents`. */
+  readonly incidents: IncidentEvent[] = [];
+  readonly openIncidents: IncidentEvent[] = [];
+  private nextIncidentId = 1;
+  /** Manual mode: the dead-ball incident (goal / ball out) the engine is waiting on. */
+  awaiting: GoalEvent | BallOutEvent | null = null;
+  /** Offside snapshot details per player id (x when the ball was played), plus the line and the pass. */
+  private offsideX = new Float32Array(64);
+  private offsideLineX = 0;
+  private offsidePasser: number | null = null;
+  private offsidePassAt = { x: 0, z: 0 };
+  /** Who has had the ball since when (for "in the attacking phase" goal checks). */
+  private possessionSince = 0;
+  private possessionTeamSeen: TeamId | null = null;
+  /** Fouls during an advantage that the referee (manual mode) chose to play on. */
+  private manualAdvantage: FoulEvent | HandballEvent | null = null;
+  readonly offsideCount: [number, number] = [0, 0];
 
   constructor(opts: MatchOptions) {
     this.options = {
@@ -249,19 +339,30 @@ export class Match {
       aiOnly: false,
       teamNames: ['Home', 'Away'],
       rules: rulesForFormat(opts.format),
+      halves: 1,
+      halfTimeBreak: 4,
+      addedTime: false,
+      refereeMode: 'auto',
+      formations: ['', ''],
       ...opts,
     };
+    this.refereeMode = this.options.refereeMode;
     const o = this.options;
     if (!o.rules) o.rules = rulesForFormat(o.format);
     const pitchFormat: MatchFormat = o.mode === 'penalties' ? '11v11' : o.format;
     this.world = new World(PITCHES[pitchFormat], new Rng(o.seed));
     this.rules = RULES[o.rules];
+    this.world.extendedContact = this.rules.name === 'standard' && o.mode === 'match';
     this.officials = new Officials(this.world.pitch.length, this.world.pitch.width, this.rules.assistants && o.mode === 'match');
     // Both teams use the same formation. (Previously, the home side — the player's — had 2-1-1 against
     // the opponents' 1-2-1 in 5v5, which lost 2–14 over 24 equal-skill AI matches: an unfair handicap.)
     const formations = FORMATIONS[o.format];
     const formation = formations[formations.length > 1 ? 1 : 0];
-    this.brains = [new TeamBrain(0, AI_PROFILES[o.aiOnly ? o.difficulty : 'medium'], formation), new TeamBrain(1, AI_PROFILES[o.difficulty], formation)];
+    const pick = (name: string | undefined) => formations.find((f) => f.name === name) ?? formation;
+    this.brains = [
+      new TeamBrain(0, AI_PROFILES[o.aiOnly ? o.difficulty : 'medium'], pick(o.formations?.[0])),
+      new TeamBrain(1, AI_PROFILES[o.difficulty], pick(o.formations?.[1])),
+    ];
     this.createPlayers();
     this.wireEvents();
     if (!o.aiOnly) {
@@ -270,7 +371,10 @@ export class Match {
     }
     if (o.mode === 'penalties') this.setupPenalty();
     else if (o.mode === 'practice') this.setupPractice();
-    else this.setupKickoff(0);
+    else {
+      if (o.halves === 2 && o.mode === 'match') this.firstKickoffTeam = (o.seed & 1) as TeamId;
+      this.setupKickoff(this.firstKickoffTeam);
+    }
   }
 
   get pitch() {
@@ -282,8 +386,29 @@ export class Match {
   }
 
   /** Displayed match minute (0..90). */
+  /** Real seconds of one half (the whole match when there is a single period). */
+  get halfLength(): number {
+    return this.options.duration / this.options.halves;
+  }
+
+  /**
+   * Match minute (continuous): 0–45 (+ added) in the first half, 45–90 (+ added) in the second.
+   * With a single period (Open Clutch XI modes) it is 0–90 over the whole duration, as before.
+   */
   get minute(): number {
-    return Math.min(90, (this.clock / this.options.duration) * 90);
+    if (this.options.halves === 1) return Math.min(90 + this.addedMinutes, (this.clock / this.options.duration) * 90);
+    const hl = this.halfLength;
+    const h = Math.max(1, this.half);
+    const into = this.clock - (h - 1) * hl;
+    return (h - 1) * 45 + Math.max(0, (into / hl) * 45);
+  }
+
+  /** Clock value (s) at which regulation time of the current half ends, and when added time ends. */
+  get regulationEnd(): number {
+    return this.halfLength * Math.max(1, this.half);
+  }
+  get periodEnd(): number {
+    return this.regulationEnd + (this.addedMinutes / 45) * this.halfLength;
   }
 
   get winner(): TeamId | null {
@@ -297,8 +422,10 @@ export class Match {
         return 'live';
       case 'stoppage':
         return this.phaseTime < 0.25 ? 'outOfPlay' : 'decision';
-      case 'restart':
       case 'kickoff':
+        if (this.refereeMode === 'manual' && !this.kickoffWhistled) return 'positioning';
+        return this.phaseTime < RESTART_READY_TIME ? 'positioning' : 'ready';
+      case 'restart':
         return this.phaseTime < RESTART_READY_TIME ? 'positioning' : 'ready';
       default:
         return 'none';
@@ -327,6 +454,9 @@ export class Match {
       roles[t].forEach((role, i) => {
         const num = role === 'GK' ? 1 : i + (role === 'FWD' ? 8 : 2);
         const p = new Player(id++, t, role, num, playerName(t, i), i);
+        // Deterministic per-player habit without consuming the match RNG (keeps seeds reproducible).
+        const h = Math.sin((o.seed ?? 0) * 12.9898 + p.id * 78.233) * 43758.5453;
+        p.armHabit = 0.15 + 0.85 * (h - Math.floor(h));
         this.world.players.push(p);
         this.commands.push(emptyCommand());
       });
@@ -382,6 +512,9 @@ export class Match {
         // until another player has (Laws 8, 13–17).
         this.lastRestart = this.restart;
         this.world.secondTouchBan = e.playerId;
+        this.events.emit('restartTaken', { kind: this.restart.type, team: this.restart.team, takerId: e.playerId });
+        // Offences before the restart can no longer be penalised once play restarts.
+        if (this.refereeMode === 'manual') this.expireIncidents(true);
         this.setPhase('playing');
         // Offside is judged when the ball is played — except directly from a goal kick, throw-in or corner.
         this.offsideCandidates.clear();
@@ -403,6 +536,23 @@ export class Match {
       }
     });
     w.on('ballTouch', (e) => this.onBallTouch(e.playerId));
+    w.on('handTouch', (e) => this.onHandTouch(e));
+    w.on('collision', (e) => {
+      if (this.phase !== 'playing') return;
+      // Only contacts worth a referee's look: hard ones, or ones that put a player down.
+      if (e.impulse < 2.6 && e.down === null) return;
+      const inc: CollisionEvent = {
+        ...this.incidentBase(e.x, e.z),
+        type: 'collision',
+        playerA: e.a,
+        playerB: e.b,
+        impulse: e.impulse,
+        playerDown: e.down,
+        ballNearby: e.ballNearby,
+        suggestion: null,
+      };
+      this.recordIncident(inc, 'dismissed');
+    });
     w.on('control', (e) => {
       const p = this.world.players[e.playerId];
       if (this.pendingPassTeam !== null) {
@@ -428,14 +578,22 @@ export class Match {
       const off = w.players[e.offenderId];
       const victimTeam: TeamId = off.team === 0 ? 1 : 0;
       this.stats[off.team].fouls++;
+      const incident = this.foulIncident(e);
+      if (this.refereeMode === 'manual') {
+        // Detection only: play continues until the referee whistles (or the incident expires).
+        this.openIncident(incident);
+        return;
+      }
+      this.recordIncident(incident, incident.context.advantagePossible && incident.suggestion.restart.kind !== 'penalty' && this.rules.advantage ? 'advantage' : 'penalised');
       const pen = w.inPenaltyArea(e.x, e.z, off.team);
       const type: RestartType = pen ? 'penalty' : 'freeKick';
       const dir = w.attackDir(victimTeam);
       const x = pen ? dir * (this.pitch.length / 2 - this.pitch.penaltySpot) : clamp(e.x, -this.pitch.length / 2 + 1, this.pitch.length / 2 - 1);
       const z = pen ? 0 : clamp(e.z, -this.pitch.width / 2 + 1, this.pitch.width / 2 - 1);
       // Law 12: the referee judges the challenge from its facts — never at random.
-      const severity = foulSeverity({ slide: e.slide, fromBehind: e.fromBehind, tacklerSpeed: e.tacklerSpeed, promisingAttack: false });
-      let sanction = sanctionFor(severity, this.rules, this.cards.get(off.id)?.yellow ?? 0);
+      const severity = incident.suggestion.severity;
+      let sanction: Sanction = incident.suggestion.card ?? 'none';
+      void severity;
       // There is no substitute keeper, so a keeper is never sent off (documented simplification).
       if (off.isGK && sanction === 'red') sanction = (this.cards.get(off.id)?.yellow ?? 0) >= 1 ? 'none' : 'yellow';
       const restart: RestartInfo = { type, team: victimTeam, x, z, takerId: -1 };
@@ -537,6 +695,14 @@ export class Match {
     // Offence: a player who was in an offside position when a team-mate last played the ball becomes
     // involved by playing it. A touch by an opponent resets everything (Law 11.2, simplified: any touch).
     if (this.offsideTeam === p.team && this.offsideCandidates.has(id)) {
+      const inc = this.offsideIncident(p);
+      this.offsideCount[p.team]++;
+      if (this.refereeMode === 'manual') {
+        this.openIncident(inc);
+        this.snapshotOffside(p); // play goes on until the referee rules
+        return;
+      }
+      this.recordIncident(inc, 'penalised');
       this.offsideOffence(p);
       return;
     }
@@ -549,9 +715,16 @@ export class Match {
     const dir = w.attackDir(toucher.team);
     this.offsideTeam = toucher.team;
     this.offsideCandidates.clear();
+    this.offsideLineX = dir * Math.max(w.ball.pos.x * dir, offsideLine(w.players, toucher.team, dir));
+    this.offsidePasser = toucher.id;
+    this.offsidePassAt.x = w.ball.pos.x;
+    this.offsidePassAt.z = w.ball.pos.z;
     for (const q of w.players) {
       if (q.team !== toucher.team || q.id === toucher.id || q.sentOff) continue;
-      if (inOffsidePosition(q, w.players, w.ball.pos.x, dir)) this.offsideCandidates.add(q.id);
+      if (inOffsidePosition(q, w.players, w.ball.pos.x, dir)) {
+        this.offsideCandidates.add(q.id);
+        this.offsideX[q.id] = q.pos.x;
+      }
     }
   }
 
@@ -570,6 +743,22 @@ export class Match {
   private secondTouchOffence(p: Player): void {
     const opp: TeamId = p.team === 0 ? 1 : 0;
     this.world.secondTouchBan = null;
+    const inc: FoulEvent = {
+      ...this.incidentBase(p.pos.x, p.pos.z),
+      type: 'foul',
+      kind: 'secondTouch',
+      offenderId: p.id,
+      victimId: null,
+      offenderTeam: p.team,
+      facts: { slide: false, fromBehind: 0, tacklerSpeed: p.speed, ballPlayedFirst: true, insidePenaltyArea: false },
+      context: { promisingAttack: false, dogso: false, advantagePossible: false },
+      suggestion: { restart: { kind: 'freeKick', team: opp, at: { x: this.clampX(p.pos.x), z: this.clampZ(p.pos.z) }, indirect: true }, severity: 'careless', card: null },
+    };
+    if (this.refereeMode === 'manual') {
+      this.openIncident(inc);
+      return;
+    }
+    this.recordIncident(inc, 'penalised');
     this.stopPlay(
       { type: 'freeKick', team: opp, x: this.clampX(p.pos.x), z: this.clampZ(p.pos.z), takerId: -1, indirect: true },
       'SECOND TOUCH',
@@ -649,6 +838,8 @@ export class Match {
     for (const p of w.players) p.mood = 0;
     this.restart = { type: 'kickoff', team: kicking, x: 0, z: 0, takerId: taker.id };
     w.restrictTouchTo = taker.id;
+    this.kickoffWhistled = false;
+    if (this.half === 0) this.half = 1;
     if (kicking === 0 && !this.options.aiOnly) this.setHuman(taker.id);
     this.brains[0].resetMemory();
     this.brains[1].resetMemory();
@@ -1098,14 +1289,27 @@ export class Match {
     const r = BALL.radius;
     const practice = this.options.mode === 'practice';
 
+    if (this.phase !== 'playing' && this.phase !== 'fullTime' && this.phase !== 'halfTime' && this.phase !== 'replay' && !practice && this.stepCount > 1) {
+      // Time lost to stoppages (for added time). Kick-offs waiting at the start of a half don't count.
+      if (!(this.phase === 'kickoff' && this.clock <= (this.half - 1) * this.halfLength + 0.01)) this.lostMinutes += (dt / this.halfLength) * 45;
+    }
     if (this.phase === 'playing') {
       if (!practice) {
         this.clock += dt;
         if (w.possessionTeam !== null) this.stats[w.possessionTeam].possession += dt;
       }
+      if (w.possessionTeam !== this.possessionTeamSeen) {
+        this.possessionTeamSeen = w.possessionTeam;
+        this.possessionSince = w.time;
+      }
+      if (this.refereeMode === 'manual') this.expireIncidents(false);
       // Goal?
       const gw = this.pitch.goalWidth / 2;
       if (Math.abs(ball.pos.x) > L2 + r && Math.abs(ball.pos.z) < gw && ball.pos.y < this.pitch.goalHeight) {
+        if (this.refereeMode === 'manual') {
+          this.awaitGoalDecision();
+          return;
+        }
         if (!canScoreDirectly(this.lastRestart)) {
           // Laws 13.2 / 15.1: no goal directly from a throw-in or an indirect free kick. Into the
           // opponents' goal → goal kick; into the thrower's own goal → corner (ballOut decides from the
@@ -1117,6 +1321,7 @@ export class Match {
           return;
         }
         const team: TeamId = ball.pos.x > 0 ? (w.attackDir(0) > 0 ? 0 : 1) : w.attackDir(0) > 0 ? 1 : 0;
+        this.recordIncident(this.goalIncident(team), 'penalised');
         this.onGoal(team);
         return;
       }
@@ -1150,6 +1355,10 @@ export class Match {
           }
           return;
         }
+        if (this.refereeMode === 'manual') {
+          this.awaitOutDecision(outSide);
+          return;
+        }
         this.ballOut(outSide);
         return;
       }
@@ -1161,15 +1370,21 @@ export class Match {
         w.ball.vel.set(0, 0, 0);
         w.clearPossession();
       }
-      // Full time.
-      if (!practice && this.clock >= this.options.duration) {
+      // End of the period (half-time / full time).
+      if (!practice && this.updatePeriod() && this.refereeMode === 'auto') {
         const shotInFlight = w.lastKick && (w.lastKick.kind === 'shot' || w.lastKick.kind === 'header') && w.time - w.lastKick.time < 1.5;
-        if (!shotInFlight) this.endMatch();
+        if (!shotInFlight) this.endPeriod();
       }
+    } else if (this.phase === 'awaitingDecision') {
+      // Manual mode: the ball is dead and the engine waits for the referee (goal / out of play).
+      this.clock += dt * 0.5;
+      if (!practice) this.updatePeriod();
+    } else if (this.phase === 'halfTime') {
+      if (this.refereeMode === 'auto' && this.phaseTime > this.options.halfTimeBreak) this.startSecondHalf();
     } else if (this.phase === 'stoppage') {
       this.clock += dt * 0.5;
-      if (!practice && this.clock >= this.options.duration && this.phaseTime > 0.8) {
-        this.endMatch();
+      if (!practice && this.updatePeriod() && this.refereeMode === 'auto' && this.phaseTime > 0.8) {
+        this.endPeriod();
         return;
       }
       if (this.phaseTime > OUT_DELAY && this.pendingRestart) this.beginRestart(this.pendingRestart);
@@ -1236,13 +1451,33 @@ export class Match {
     }
   }
 
-  private ballOut(side: boolean): void {
+  /** The restart the Laws give when the ball leaves the pitch (Law 9, 15, 16, 17), without applying it. */
+  private outRestart(side: boolean): { restart: RestartInfo; label: string } {
     const w = this.world;
     const ball = w.ball;
     const L2 = this.pitch.length / 2,
       W2 = this.pitch.width / 2;
     const last = w.lastTouchTeam ?? 0;
     const other: TeamId = last === 0 ? 1 : 0;
+    if (side)
+      return {
+        restart: { type: 'throwIn', team: other, x: clamp(ball.pos.x, -L2 + 1, L2 - 1), z: Math.sign(ball.pos.z) * (W2 - 0.3), takerId: -1 },
+        label: 'THROW-IN',
+      };
+    const endSide = Math.sign(ball.pos.x);
+    const defending: TeamId = w.attackDir(0) === endSide ? 1 : 0;
+    const attacking: TeamId = defending === 0 ? 1 : 0;
+    if (last === defending)
+      return { restart: { type: 'corner', team: attacking, x: endSide * (L2 - 0.4), z: Math.sign(ball.pos.z || 1) * (W2 - 0.4), takerId: -1 }, label: 'CORNER' };
+    return {
+      restart: { type: 'goalKick', team: defending, x: endSide * (L2 - this.pitch.goalAreaDepth), z: Math.sign(ball.pos.z || 1) * this.pitch.goalAreaWidth * 0.25, takerId: -1 },
+      label: 'GOAL KICK',
+    };
+  }
+
+  private ballOut(side: boolean): void {
+    const w = this.world;
+    const ball = w.ball;
     // Shots that just miss excite the crowd.
     if (
       w.lastKick &&
@@ -1254,38 +1489,545 @@ export class Match {
       this.events.emit('nearMiss', { team: w.lastKick.team });
       this.react(w.lastKick.playerId, Gesture.HandsOnHead, 1.6);
     }
-    if (side) {
-      // The assistant on that side flags the direction of the throw-in.
-      this.officials.flag('throwIn', ball.pos.x, w.attackDir(other), 0);
-      this.stopPlay(
-        { type: 'throwIn', team: other, x: clamp(ball.pos.x, -L2 + 1, L2 - 1), z: Math.sign(ball.pos.z) * (W2 - 0.3), takerId: -1 },
-        'THROW-IN',
-        'info',
-      );
+    const { restart, label } = this.outRestart(side);
+    const inc = this.outIncident(side, restart);
+    this.recordIncident(inc, 'penalised');
+    this.flagOut(restart);
+    if (restart.type === 'corner') this.stats[restart.team].corners++;
+    this.stopPlay(restart, label, 'info');
+  }
+
+  /** The assistant's flag for a ball out of play (presentation of the officials). */
+  private flagOut(r: RestartInfo): void {
+    const w = this.world;
+    if (r.type === 'throwIn') this.officials.flag('throwIn', r.x, w.attackDir(r.team), 0);
+    else if (r.type === 'corner') this.officials.flag('corner', r.x, Math.sign(r.x) as 1 | -1, Math.sign(r.z || 1) as 1 | -1);
+    else if (r.type === 'goalKick') this.officials.flag('goalKick', r.x, -Math.sign(r.x) as 1 | -1, 0);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Referee Simulator: incidents (detection) — see src/shared/footballApi.ts
+  // ---------------------------------------------------------------------------
+
+  private incidentBase(x: number, z: number) {
+    const t = this.world.time;
+    return {
+      id: this.nextIncidentId++,
+      time: t,
+      minute: this.minute,
+      half: this.half,
+      at: { x, z },
+      replayWindow: { from: t - INCIDENT_REPLAY.before, to: t + INCIDENT_REPLAY.after },
+      status: 'open' as IncidentEvent['status'],
+    };
+  }
+
+  /** Record a decided incident (auto mode, or facts that need no decision) and announce it. */
+  private recordIncident(inc: IncidentEvent, status: IncidentEvent['status']): void {
+    inc.status = status;
+    this.incidents.push(inc);
+    this.events.emit('incident', inc);
+  }
+
+  /** Manual mode: an incident waits for the referee. */
+  private openIncident(inc: IncidentEvent): void {
+    inc.status = 'open';
+    this.incidents.push(inc);
+    this.openIncidents.push(inc);
+    this.events.emit('incident', inc);
+  }
+
+  private resolveIncident(inc: IncidentEvent, status: IncidentEvent['status']): void {
+    inc.status = status;
+    const i = this.openIncidents.indexOf(inc);
+    if (i >= 0) this.openIncidents.splice(i, 1);
+    this.events.emit('incidentResolved', inc);
+  }
+
+  /** Open incidents nobody acted on expire: after INCIDENT_WINDOW of play, or when play restarts. */
+  private expireIncidents(all: boolean): void {
+    const t = this.world.time;
+    for (let i = this.openIncidents.length - 1; i >= 0; i--) {
+      const inc = this.openIncidents[i];
+      if (!isIncidentOpenable(inc) && !all) continue;
+      if (all || t - inc.time > INCIDENT_WINDOW) {
+        if (inc === this.manualAdvantage) this.manualAdvantage = null;
+        this.resolveIncident(inc, inc.status === 'advantage' ? 'advantage' : 'expired');
+      }
+    }
+  }
+
+  findIncident(id: number): IncidentEvent | undefined {
+    for (let i = this.incidents.length - 1; i >= 0; i--) if (this.incidents[i].id === id) return this.incidents[i];
+    return undefined;
+  }
+
+  /** Engine estimate of Law 12 context: promising attack / denying an obvious goal-scoring opportunity. */
+  private attackContext(victim: Player | null, offender: Player): { promisingAttack: boolean; dogso: boolean } {
+    if (!victim) return { promisingAttack: false, dogso: false };
+    const w = this.world;
+    const dir = w.attackDir(victim.team);
+    const goalX = (dir * this.pitch.length) / 2;
+    const distGoal = hyp(goalX - victim.pos.x, victim.pos.z);
+    const hadBall = w.lastTouchId === victim.id || hyp(w.ball.pos.x - victim.pos.x, w.ball.pos.z - victim.pos.z) < 2.5;
+    const towards = (victim.vel.x * dir) > 0.5 || victim.vel.length() < 0.5;
+    const promisingAttack = hadBall && victim.pos.x * dir > this.pitch.length * 0.1 && distGoal < 35 && towards;
+    // DOGSO (Law 12.3): close to goal, in control, heading for goal, at most the keeper left to beat.
+    let between = 0;
+    for (const p of w.players) {
+      if (p.team === victim.team || p.sentOff || p.id === offender.id || p.isGK) continue;
+      if ((goalX - p.pos.x) * dir >= 0 && (p.pos.x - victim.pos.x) * dir > -1) between++;
+    }
+    const dogso = promisingAttack && distGoal < 24 && Math.abs(victim.pos.z) < this.pitch.penaltyAreaWidth / 2 + 4 && between === 0;
+    return { promisingAttack, dogso };
+  }
+
+  private foulIncident(e: WorldEvents['foul']): FoulEvent {
+    const w = this.world;
+    const off = w.players[e.offenderId];
+    const victim = w.players[e.victimId] ?? null;
+    const victimTeam: TeamId = off.team === 0 ? 1 : 0;
+    const pen = w.inPenaltyArea(e.x, e.z, off.team);
+    const dir = w.attackDir(victimTeam);
+    const x = pen ? dir * (this.pitch.length / 2 - this.pitch.penaltySpot) : this.clampX(e.x);
+    const z = pen ? 0 : this.clampZ(e.z);
+    const ctx = this.attackContext(victim, off);
+    const severity = foulSeverity({ slide: e.slide, fromBehind: e.fromBehind, tacklerSpeed: e.tacklerSpeed, promisingAttack: ctx.promisingAttack });
+    let sanction = sanctionFor(severity, this.rules, this.cards.get(off.id)?.yellow ?? 0);
+    // Law 12.3: stopping a promising attack is a caution; denying an obvious goal-scoring opportunity is a
+    // sending-off (in the penalty area only when no attempt was made to play the ball — a caution otherwise).
+    if (this.rules.cards && sanction === 'none' && ctx.promisingAttack && e.fromBehind > 0.3 && !pen) sanction = 'yellow';
+    if (this.rules.cards && ctx.dogso) sanction = pen && e.kind !== 'push' ? (sanction === 'red' ? 'red' : 'yellow') : 'red';
+    const kind: FoulKind = e.kind ?? (e.slide ? 'slideTackle' : 'tackle');
+    return {
+      ...this.incidentBase(e.x, e.z),
+      type: 'foul',
+      kind,
+      offenderId: off.id,
+      victimId: victim ? victim.id : null,
+      offenderTeam: off.team,
+      facts: { slide: e.slide, fromBehind: e.fromBehind, tacklerSpeed: e.tacklerSpeed, ballPlayedFirst: false, insidePenaltyArea: pen },
+      context: { promisingAttack: ctx.promisingAttack, dogso: ctx.dogso, advantagePossible: !pen && this.advantageAvailable(victimTeam) },
+      suggestion: { restart: { kind: pen ? 'penalty' : 'freeKick', team: victimTeam, at: { x, z } }, severity, card: sanction === 'none' ? null : sanction },
+    };
+  }
+
+  private offsideIncident(p: Player): OffsideEvent {
+    const def: TeamId = p.team === 0 ? 1 : 0;
+    const dir = this.world.attackDir(p.team);
+    const atPass = this.offsideX[p.id];
+    return {
+      ...this.incidentBase(p.pos.x, p.pos.z),
+      type: 'offside',
+      playerId: p.id,
+      team: p.team,
+      passerId: this.offsidePasser,
+      passAt: { x: this.offsidePassAt.x, z: this.offsidePassAt.z },
+      playerXAtPass: atPass,
+      offsideLineX: this.offsideLineX,
+      margin: (atPass - this.offsideLineX) * dir,
+      // Law 11.4: the indirect free kick is taken where the offence (becoming involved) occurred.
+      suggestion: { restart: { kind: 'freeKick', team: def, at: { x: this.clampX(p.pos.x), z: this.clampZ(p.pos.z) }, indirect: true } },
+    };
+  }
+
+  /** Ball against an arm: build the handball facts, and rule on them in auto mode. */
+  private onHandTouch(e: WorldEvents['handTouch']): void {
+    if (this.phase !== 'playing') return;
+    const w = this.world;
+    const p = w.players[e.playerId];
+    const inOwnArea = w.inPenaltyArea(e.x, e.z, p.team);
+    if (p.isGK && inOwnArea) return; // the keeper may handle the ball in their own area (Law 12.2)
+    if (e.armExtension < 0.3) return; // natural silhouette — not worth a referee's attention
+    const lk = w.lastKick;
+    const supporting = p.anim === Anim.Fallen || p.anim === Anim.Stumble || p.anim === Anim.Slide;
+    const deliberate = false; // AI players never handle the ball on purpose
+    // Law 12.1: an offence when the hand/arm made the body unnaturally bigger (not when supporting a fall),
+    // with leniency for a ball played from very close.
+    const likelyOffence = !supporting && ((e.armExtension >= 0.55 && e.distanceFromKick > 1.5) || e.armExtension >= 0.85);
+    const opp: TeamId = p.team === 0 ? 1 : 0;
+    const dir = w.attackDir(opp);
+    const pen = inOwnArea;
+    const blockedShot = !!lk && lk.team !== p.team && (lk.kind === 'shot' || lk.kind === 'header' || lk.kind === 'chip');
+    const inc: HandballEvent = {
+      ...this.incidentBase(e.x, e.z),
+      type: 'handball',
+      playerId: p.id,
+      team: p.team,
+      facts: {
+        arm: e.arm,
+        ballHeight: e.ballHeight,
+        armExtension: e.armExtension,
+        ballSpeed: e.ballSpeed,
+        distanceFromKick: e.distanceFromKick,
+        deliberate,
+        insidePenaltyArea: pen,
+        goalkeeperInOwnArea: false,
+      },
+      likelyOffence,
+      suggestion: {
+        restart: likelyOffence
+          ? pen
+            ? { kind: 'penalty', team: opp, at: { x: dir * (this.pitch.length / 2 - this.pitch.penaltySpot), z: 0 } }
+            : { kind: 'freeKick', team: opp, at: { x: this.clampX(e.x), z: this.clampZ(e.z) } }
+          : null,
+        card: likelyOffence && blockedShot && e.armExtension >= 0.8 ? 'yellow' : null,
+      },
+    };
+    if (this.refereeMode === 'manual') {
+      this.openIncident(inc);
       return;
     }
-    const endSide = Math.sign(ball.pos.x);
-    // Team defending this end.
-    const defending: TeamId = w.attackDir(0) === endSide ? 1 : 0;
-    const attacking: TeamId = defending === 0 ? 1 : 0;
-    if (last === defending) {
-      this.officials.flag('corner', ball.pos.x, endSide, Math.sign(ball.pos.z || 1));
-      this.stats[attacking].corners++;
-      this.stopPlay({ type: 'corner', team: attacking, x: endSide * (L2 - 0.4), z: Math.sign(ball.pos.z || 1) * (W2 - 0.4), takerId: -1 }, 'CORNER', 'info');
-    } else {
-      this.officials.flag('goalKick', ball.pos.x, -endSide, 0);
-      this.stopPlay(
-        {
-          type: 'goalKick',
-          team: defending,
-          x: endSide * (L2 - this.pitch.goalAreaDepth),
-          z: Math.sign(ball.pos.z || 1) * this.pitch.goalAreaWidth * 0.25,
-          takerId: -1,
-        },
-        'GOAL KICK',
-        'info',
-      );
+    if (!likelyOffence || !inc.suggestion.restart) {
+      this.recordIncident(inc, 'dismissed');
+      return;
     }
+    this.recordIncident(inc, 'penalised');
+    this.stats[p.team].fouls++;
+    const r = this.toRestartInfo(inc.suggestion.restart);
+    this.callFoul(r, p.id, inc.suggestion.card ?? 'none', `${pen ? 'Penalty' : 'Free kick'} to ${this.teamName(opp)} — handball by ${p.name}`);
+  }
+
+  private outIncident(side: boolean, r: RestartInfo): BallOutEvent {
+    const w = this.world;
+    return {
+      ...this.incidentBase(w.ball.pos.x, w.ball.pos.z),
+      type: 'ballOut',
+      line: side ? 'touch' : 'goal',
+      lastTouchPlayer: w.lastTouchId,
+      suggestion: { restart: this.toDecision(r) },
+    };
+  }
+
+  private goalIncident(team: TeamId): GoalEvent {
+    const w = this.world;
+    const scorer = w.lastTouchId;
+    const ownGoal = w.lastTouchTeam !== null && w.lastTouchTeam !== team;
+    const direct = canScoreDirectly(this.lastRestart);
+    const since = this.possessionSince - 0.5;
+    const inPhase = (type: IncidentEvent['type']): number | null => {
+      for (let i = this.incidents.length - 1; i >= 0; i--) {
+        const inc = this.incidents[i];
+        if (inc.time < since - 3) break;
+        if (inc.type !== type || inc.time < since) continue;
+        if (inc.status !== 'open' && inc.status !== 'advantage' && inc.status !== 'expired') continue;
+        const offenderTeam = inc.type === 'foul' ? inc.offenderTeam : inc.type === 'offside' || inc.type === 'handball' ? inc.team : null;
+        if (offenderTeam !== team) continue;
+        if (inc.type === 'handball' && !inc.likelyOffence && w.time - inc.time > 3) continue; // accidental: only right before the goal
+        return inc.id;
+      }
+      return null;
+    };
+    const checks = {
+      fromIndirectRestart: !direct && this.lastRestart?.type === 'freeKick',
+      fromThrowIn: !direct && this.lastRestart?.type === 'throwIn',
+      offsideInPhase: inPhase('offside'),
+      handballInPhase: inPhase('handball'),
+      foulInPhase: inPhase('foul'),
+    };
+    const valid = direct && checks.offsideInPhase === null && checks.handballInPhase === null && checks.foulInPhase === null;
+    const defending: TeamId = team === 0 ? 1 : 0;
+    const endSide = Math.sign(w.ball.pos.x) || 1;
+    const restartIfDisallowed: RestartDecision = !direct
+      ? { kind: 'goalKick', team: defending }
+      : { kind: 'freeKick', team: defending, at: { x: endSide * (this.pitch.length / 2 - this.pitch.goalAreaDepth), z: 0 }, indirect: true };
+    return {
+      ...this.incidentBase(w.ball.pos.x, w.ball.pos.z),
+      type: 'goal',
+      team,
+      scorerId: scorer,
+      ownGoal,
+      crossedLine: true,
+      checks,
+      suggestion: { valid, restartIfDisallowed },
+    };
+  }
+
+  /** Manual mode: the ball crossed the goal line under the bar — dead ball, the referee decides. */
+  private awaitGoalDecision(): void {
+    const w = this.world;
+    const team: TeamId = w.ball.pos.x > 0 ? (w.attackDir(0) > 0 ? 0 : 1) : w.attackDir(0) > 0 ? 1 : 0;
+    const inc = this.goalIncident(team);
+    this.enterAwaiting(inc);
+  }
+
+  /** Manual mode: ball out of play — dead ball, the referee confirms or changes the restart. */
+  private awaitOutDecision(side: boolean): void {
+    const { restart } = this.outRestart(side);
+    this.enterAwaiting(this.outIncident(side, restart));
+  }
+
+  private enterAwaiting(inc: GoalEvent | BallOutEvent): void {
+    const w = this.world;
+    this.awaiting = inc;
+    this.openIncident(inc);
+    w.restrictTouchTo = -1;
+    w.secondTouchBan = null;
+    w.clearPossession();
+    this.setPhase('awaitingDecision');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Periods: halves, added time, half-time
+  // ---------------------------------------------------------------------------
+
+  /** Updates regulation / added time; returns true once the period is due to end. */
+  private updatePeriod(): boolean {
+    if (this.options.mode !== 'match') return this.clock >= this.options.duration;
+    const half = (Math.max(1, this.half) as 1 | 2);
+    if (!this.regulationEmitted && this.clock >= this.regulationEnd) {
+      this.regulationEmitted = true;
+      if (this.options.addedTime) this.addedMinutes = clamp(Math.round(this.lostMinutes * 0.4), 1, 6);
+      this.events.emit('regulationOver', { half, addedMinutes: this.addedMinutes });
+      if (this.addedMinutes > 0) this.events.emit('decision', { text: `${this.addedMinutes} minute${this.addedMinutes > 1 ? 's' : ''} of added time` });
+    }
+    const due = this.regulationEmitted && this.clock >= this.periodEnd;
+    if (due && !this.periodDueEmitted) {
+      this.periodDueEmitted = true;
+      this.events.emit('periodDue', { half });
+    }
+    return due;
+  }
+
+  /** End the current half: half-time after the first of two halves, otherwise full time. */
+  private endPeriod(): void {
+    if (this.options.halves === 2 && this.half === 1) this.startHalfTime();
+    else this.endMatch();
+  }
+
+  private startHalfTime(): void {
+    const w = this.world;
+    this.expireIncidents(true);
+    this.awaiting = null;
+    this.advantage = null;
+    w.restrictTouchTo = -1;
+    w.secondTouchBan = null;
+    w.clearPossession();
+    w.ball.vel.set(0, 0, 0);
+    this.officials.refSignal('whistle', 0, 0, 2);
+    this.setPhase('halfTime');
+    this.events.emit('whistle', { kind: 'long' });
+    this.events.emit('halfTime', { score: [this.score[0], this.score[1]] });
+    this.events.emit('decision', { text: `Half-time: ${this.teamName(0)} ${this.score[0]}–${this.score[1]} ${this.teamName(1)}` });
+  }
+
+  /** Teams change ends; the team that did not kick off the first half kicks off the second (Law 8.1). */
+  private startSecondHalf(): void {
+    const w = this.world;
+    this.half = 2;
+    this.clock = this.halfLength;
+    this.addedMinutes = 0;
+    this.lostMinutes = 0;
+    this.regulationEmitted = false;
+    this.periodDueEmitted = false;
+    w.dirOverride = [-w.attackDir(0) as 1 | -1, -w.attackDir(1) as 1 | -1];
+    this.clearMoods();
+    const second: TeamId = this.firstKickoffTeam === 0 ? 1 : 0;
+    this.setupKickoff(second);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Referee commands (manual mode; also accepted in auto mode as overrides)
+  // ---------------------------------------------------------------------------
+
+  private toRestartInfo(d: RestartDecision): RestartInfo {
+    const w = this.world;
+    const L2 = this.pitch.length / 2;
+    const dir = w.attackDir(d.team);
+    const ball = w.ball.pos;
+    let x = d.at?.x ?? ball.x,
+      z = d.at?.z ?? ball.z;
+    let type: RestartType;
+    let indirect = d.indirect;
+    switch (d.kind) {
+      case 'penalty':
+        type = 'penalty';
+        x = dir * (L2 - this.pitch.penaltySpot);
+        z = 0;
+        break;
+      case 'corner':
+        type = 'corner';
+        if (!d.at) {
+          x = dir * (L2 - 0.4);
+          z = Math.sign(ball.z || 1) * (this.pitch.width / 2 - 0.4);
+        }
+        break;
+      case 'goalKick':
+        type = 'goalKick';
+        if (!d.at) {
+          x = -dir * (L2 - this.pitch.goalAreaDepth);
+          z = Math.sign(ball.z || 1) * this.pitch.goalAreaWidth * 0.25;
+        }
+        break;
+      case 'throwIn':
+        type = 'throwIn';
+        z = Math.sign(z || 1) * (this.pitch.width / 2 - 0.3);
+        x = this.clampX(x);
+        break;
+      case 'kickoff':
+      case 'dropBall':
+        // Law 8.2 drop ball, simplified: an indirect free kick to the team, where the ball was.
+        type = 'freeKick';
+        indirect = true;
+        x = this.clampX(x);
+        z = this.clampZ(z);
+        break;
+      default:
+        type = 'freeKick';
+        x = this.clampX(x);
+        z = this.clampZ(z);
+    }
+    return { type, team: d.team, x, z, takerId: -1, indirect: indirect || undefined };
+  }
+
+  private toDecision(r: RestartInfo): RestartDecision {
+    return { kind: r.type, team: r.team, at: { x: r.x, z: r.z }, indirect: r.indirect };
+  }
+
+  /** Stop play now with a restart (shared by the commands). */
+  private refStop(r: RestartInfo, label: string, text: string): void {
+    this.awaiting = null;
+    this.manualAdvantage = null;
+    this.stopPlay(r, label, r.type === 'penalty' ? 'big' : 'info', text);
+  }
+
+  private reject(command: string, reason: string) {
+    this.events.emit('decision', { text: `Referee command ${command} refused: ${reason}` });
+    return { ok: false, reason };
+  }
+
+  private liveOrDead(): boolean {
+    return this.phase === 'playing' || this.phase === 'awaitingDecision' || this.phase === 'stoppage' || this.phase === 'restart';
+  }
+
+  refWhistleKickoff(): { ok: boolean; reason?: string } {
+    if (this.phase === 'halfTime') {
+      this.startSecondHalf();
+      this.kickoffWhistled = true;
+      return { ok: true };
+    }
+    if (this.phase !== 'kickoff') return this.reject('whistleKickoff', `phase is ${this.phase}`);
+    this.kickoffWhistled = true;
+    this.events.emit('whistle', { kind: 'short' });
+    return { ok: true };
+  }
+
+  refPenalise(id: number, override?: Partial<RestartDecision>): { ok: boolean; reason?: string } {
+    const inc = this.findIncident(id);
+    if (!inc) return this.reject('penalise', `no incident ${id}`);
+    if (inc.type !== 'foul' && inc.type !== 'offside' && inc.type !== 'handball') return this.reject('penalise', `incident ${id} is a ${inc.type}`);
+    if (inc.status !== 'open' && inc.status !== 'advantage') return this.reject('penalise', `incident ${id} is ${inc.status}`);
+    if (!this.liveOrDead()) return this.reject('penalise', `phase is ${this.phase}`);
+    let base: RestartDecision | null;
+    let what: string;
+    if (inc.type === 'foul') {
+      base = inc.suggestion.restart;
+      what = `foul by ${this.world.players[inc.offenderId].name}`;
+    } else if (inc.type === 'offside') {
+      base = inc.suggestion.restart;
+      what = `${this.world.players[inc.playerId].name} offside`;
+    } else {
+      const p = this.world.players[inc.playerId];
+      const opp: TeamId = p.team === 0 ? 1 : 0;
+      base = inc.suggestion.restart ?? (inc.facts.insidePenaltyArea ? { kind: 'penalty', team: opp } : { kind: 'freeKick', team: opp, at: inc.at });
+      what = `handball by ${p.name}`;
+    }
+    const d: RestartDecision = { ...base, ...override } as RestartDecision;
+    const r = this.toRestartInfo(d);
+    if (this.awaiting) {
+      // An earlier offence wins over the goal / ball-out the engine was waiting on.
+      this.resolveIncident(this.awaiting, 'dismissed');
+      this.awaiting = null;
+    }
+    this.resolveIncident(inc, 'penalised');
+    const label = inc.type === 'offside' ? 'OFFSIDE' : r.type === 'penalty' ? 'PENALTY!' : inc.type === 'handball' ? 'HANDBALL' : 'FOUL';
+    this.refStop(r, label, `${this.describeRestart(r)} — ${what}`);
+    return { ok: true };
+  }
+
+  refPlayAdvantage(id: number): { ok: boolean; reason?: string } {
+    const inc = this.findIncident(id);
+    if (!inc || (inc.type !== 'foul' && inc.type !== 'handball')) return this.reject('playAdvantage', `no foul/handball incident ${id}`);
+    if (inc.status !== 'open') return this.reject('playAdvantage', `incident ${id} is ${inc.status}`);
+    if (this.phase !== 'playing') return this.reject('playAdvantage', `phase is ${this.phase}`);
+    inc.status = 'advantage';
+    this.manualAdvantage = inc;
+    this.events.emit('incidentResolved', inc);
+    this.events.emit('advantage', { team: inc.type === 'foul' ? ((inc.offenderTeam === 0 ? 1 : 0) as TeamId) : ((inc.team === 0 ? 1 : 0) as TeamId), outcome: 'playing' });
+    return { ok: true };
+  }
+
+  refDismiss(id: number): { ok: boolean; reason?: string } {
+    const inc = this.findIncident(id);
+    if (!inc) return this.reject('dismiss', `no incident ${id}`);
+    if (inc.status !== 'open' && inc.status !== 'advantage') return this.reject('dismiss', `incident ${id} is ${inc.status}`);
+    if (inc === this.awaiting) return this.reject('dismiss', 'a dead ball needs awardGoal / disallowGoal / confirmRestart');
+    this.resolveIncident(inc, 'dismissed');
+    return { ok: true };
+  }
+
+  refAwardGoal(id: number): { ok: boolean; reason?: string } {
+    const inc = this.findIncident(id);
+    if (!inc || inc.type !== 'goal') return this.reject('awardGoal', `no goal incident ${id}`);
+    if (inc !== this.awaiting || this.phase !== 'awaitingDecision') return this.reject('awardGoal', 'the engine is not waiting on this goal');
+    this.awaiting = null;
+    this.resolveIncident(inc, 'penalised');
+    this.expireIncidents(true);
+    this.onGoal(inc.team);
+    return { ok: true };
+  }
+
+  refDisallowGoal(id: number, restart?: RestartDecision): { ok: boolean; reason?: string } {
+    const inc = this.findIncident(id);
+    if (!inc || inc.type !== 'goal') return this.reject('disallowGoal', `no goal incident ${id}`);
+    if (inc !== this.awaiting || this.phase !== 'awaitingDecision') return this.reject('disallowGoal', 'the engine is not waiting on this goal');
+    const d = restart ?? inc.suggestion.restartIfDisallowed ?? { kind: 'goalKick', team: inc.team === 0 ? 1 : 0 };
+    this.resolveIncident(inc, 'dismissed');
+    this.refStop(this.toRestartInfo(d), 'NO GOAL', `Goal disallowed — ${this.describeRestart(this.toRestartInfo(d))}`);
+    return { ok: true };
+  }
+
+  refConfirmRestart(id: number, override?: RestartDecision): { ok: boolean; reason?: string } {
+    const inc = this.findIncident(id);
+    if (!inc || inc.type !== 'ballOut') return this.reject('confirmRestart', `no ball-out incident ${id}`);
+    if (inc !== this.awaiting || this.phase !== 'awaitingDecision') return this.reject('confirmRestart', 'the engine is not waiting on this restart');
+    const r = this.toRestartInfo(override ?? inc.suggestion.restart);
+    this.resolveIncident(inc, 'penalised');
+    if (r.type === 'corner') this.stats[r.team].corners++;
+    this.refStop(r, r.type === 'throwIn' ? 'THROW-IN' : r.type === 'corner' ? 'CORNER' : r.type === 'goalKick' ? 'GOAL KICK' : 'RESTART', this.describeRestart(r));
+    return { ok: true };
+  }
+
+  refStopPlay(d: RestartDecision, reason = 'Referee stopped play'): { ok: boolean; reason?: string } {
+    if (this.phase !== 'playing' && this.phase !== 'awaitingDecision') return this.reject('stopPlay', `phase is ${this.phase}`);
+    if (this.awaiting) this.resolveIncident(this.awaiting, 'dismissed');
+    const r = this.toRestartInfo(d);
+    this.refStop(r, 'STOP', `${reason} — ${this.describeRestart(r)}`);
+    return { ok: true };
+  }
+
+  refShowCard(playerId: number, card: CardColor, reason: string, restart?: RestartDecision): { ok: boolean; reason?: string } {
+    const p = this.world.players[playerId];
+    if (!p) return this.reject('showCard', `no player ${playerId}`);
+    if (p.sentOff) return this.reject('showCard', `${p.name} is already sent off`);
+    if (this.phase === 'fullTime') return this.reject('showCard', 'the match is over');
+    if (this.phase === 'playing') {
+      // Cards are shown when the ball is dead: stop play (with the referee's restart, or a drop ball).
+      const d = restart ?? { kind: 'dropBall', team: (this.world.possessionTeam ?? (p.team === 0 ? 1 : 0)) as TeamId };
+      const r = this.toRestartInfo(d);
+      this.refStop(r, card === 'red' ? 'RED CARD' : 'YELLOW CARD', `${reason}`);
+    }
+    this.applySanction(playerId, card);
+    this.events.emit('decision', { text: `${card === 'red' ? 'Red' : 'Yellow'} card for ${p.name}: ${reason}` });
+    return { ok: true };
+  }
+
+  refEndPeriod(force = false): { ok: boolean; reason?: string } {
+    if (this.phase === 'fullTime' || this.phase === 'halfTime') return this.reject('endPeriod', `phase is ${this.phase}`);
+    if (!force && !this.regulationEmitted) return this.reject('endPeriod', 'regulation time is not over');
+    this.awaiting = null;
+    this.endPeriod();
+    return { ok: true };
   }
 
   private stopPlay(r: RestartInfo, text: string, kind: 'info' | 'big', decision?: string): void {
@@ -1461,8 +2203,8 @@ export class Match {
 
   private afterGoal(): void {
     this.clearMoods();
-    if (this.options.mode === 'match' && this.clock >= this.options.duration) {
-      this.endMatch();
+    if (this.options.mode === 'match' && this.refereeMode === 'auto' && this.updatePeriod()) {
+      this.endPeriod();
       return;
     }
     const conceded: TeamId = this.lastGoalTeam === 0 ? 1 : 0;

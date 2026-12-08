@@ -5,6 +5,8 @@
  * under the terms of the Eclipse Public License 2.0,
  * which is available at https://www.eclipse.org/legal/epl-2.0/.
  *
+ * Modified 2026 for Referee Simulator: 4-2-3-1 and 3-5-2 formations.
+ *
  * SPDX-License-Identifier: EPL-2.0
  */
 
@@ -276,6 +278,39 @@ export const FORMATIONS: Record<MatchFormat, Formation[]> = {
         { role: 'MID', fx: -0.32, fz: 0.66 },
         { role: 'FWD', fx: 0.15, fz: -0.22 },
         { role: 'FWD', fx: 0.15, fz: 0.22 },
+      ],
+    },
+    // Referee Simulator additions: more shapes so matches differ tactically.
+    {
+      name: '4-2-3-1',
+      slots: [
+        { role: 'GK', fx: -0.95, fz: 0 },
+        { role: 'DEF', fx: -0.62, fz: -0.68 },
+        { role: 'DEF', fx: -0.7, fz: -0.24 },
+        { role: 'DEF', fx: -0.7, fz: 0.24 },
+        { role: 'DEF', fx: -0.62, fz: 0.68 },
+        { role: 'MID', fx: -0.45, fz: -0.2 },
+        { role: 'MID', fx: -0.45, fz: 0.2 },
+        { role: 'MID', fx: -0.18, fz: -0.62 },
+        { role: 'MID', fx: -0.12, fz: 0 },
+        { role: 'MID', fx: -0.18, fz: 0.62 },
+        { role: 'FWD', fx: 0.18, fz: 0 },
+      ],
+    },
+    {
+      name: '3-5-2',
+      slots: [
+        { role: 'GK', fx: -0.95, fz: 0 },
+        { role: 'DEF', fx: -0.68, fz: -0.4 },
+        { role: 'DEF', fx: -0.72, fz: 0 },
+        { role: 'DEF', fx: -0.68, fz: 0.4 },
+        { role: 'MID', fx: -0.3, fz: -0.78 },
+        { role: 'MID', fx: -0.42, fz: -0.25 },
+        { role: 'MID', fx: -0.45, fz: 0 },
+        { role: 'MID', fx: -0.42, fz: 0.25 },
+        { role: 'MID', fx: -0.3, fz: 0.78 },
+        { role: 'FWD', fx: 0.15, fz: -0.2 },
+        { role: 'FWD', fx: 0.15, fz: 0.2 },
       ],
     },
   ],
