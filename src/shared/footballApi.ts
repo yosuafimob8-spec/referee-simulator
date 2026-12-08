@@ -223,6 +223,8 @@ export interface OffsideEvent extends IncidentBase {
   offsideLineX: number;
   /** Margin in metres beyond the line (positive = offside). */
   margin: number;
+  /** How the player became involved (Law 11.2): played the ball, or challenged for it within playing distance. */
+  involvement: 'played' | 'challenged';
   suggestion: { restart: RestartDecision };
 }
 

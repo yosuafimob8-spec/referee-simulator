@@ -1174,7 +1174,7 @@ export class World {
     if (this.extendedContact && closing > CHARGE_SPEED && !exempt(target) && !exempt(charger) && fromBehind > -0.2) {
       // Hard contact: the target loses balance. A shoulder-to-shoulder challenge for the ball at moderate
       // speed is fair (no foul); a charge into the back, or a reckless one, is a push / charge (Law 12.1).
-      const p = clamp((closing - CHARGE_SPEED) / 6 + Math.max(0, fromBehind) * 0.2, 0, 0.6);
+      const p = clamp((closing - CHARGE_SPEED) / 8 + Math.max(0, fromBehind) * 0.15, 0, 0.5);
       if (this.rng.next() < p) {
         down = target.id;
         const hard = closing > CHARGE_SPEED + 2;
@@ -1182,7 +1182,7 @@ export class World {
         target.vel.scale(hard ? 0.35 : 0.6);
         target.noControl = hard ? 0.9 : 0.4;
         if (this.controllerId === target.id) this.controllerId = null;
-        const foul = fromBehind > 0.5 || closing > CHARGE_SPEED + 3 || !ballNearby;
+        const foul = fromBehind > 0.6 || closing > CHARGE_SPEED + 3.5 || (!ballNearby && closing > CHARGE_SPEED + 1);
         if (foul)
           this.events.emit('foul', {
             offenderId: charger.id,

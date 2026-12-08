@@ -5,6 +5,8 @@
  * under the terms of the Eclipse Public License 2.0,
  * which is available at https://www.eclipse.org/legal/epl-2.0/.
  *
+ * Modified 2026 for Referee Simulator: defenders turning for balls played in behind (11v11).
+ *
  * SPDX-License-Identifier: EPL-2.0
  */
 
@@ -94,6 +96,21 @@ export interface PassEval {
  * Evaluate a ground pass from the ball to (tx, tz) for the receiver.
  * Success probability is based on whether any opponent can reach the passing lane before the ball.
  */
+/** Time (s) a defender facing upfield needs to turn and chase a ball played in behind him. */
+export const TURN_TIME = 0.55;
+
+/** A defender facing the ball whose target spot is behind him has to turn first. */
+function turnsToChase(o: Player, bx: number, bz: number, tx: number, tz: number): boolean {
+  const facesBall = Math.cos(o.facing) * (bx - o.pos.x) + Math.sin(o.facing) * (bz - o.pos.z) > 0;
+  const behindHim = (tx - o.pos.x) * (bx - o.pos.x) + (tz - o.pos.z) * (bz - o.pos.z) < 0;
+  return facesBall && behindHim;
+}
+
+/** Horizontal speed of a lofted pass (m/s): longer balls are struck harder (11v11 only; 14 elsewhere). */
+function loftSpeed(dist: number, world: World): number {
+  return world.extendedContact ? Math.max(14, Math.min(22, dist / 1.7)) : 14;
+}
+
 export function evaluatePass(world: World, passer: Player, receiver: Player, tx: number, tz: number, reactionTime: number, lofted = false): PassEval {
   const bx = world.ball.pos.x,
     bz = world.ball.pos.z;
@@ -115,14 +132,15 @@ export function evaluatePass(world: World, passer: Player, receiver: Player, tx:
     const s = pointSegmentDistXZ(o.pos.x, o.pos.z, bx, bz, ex, ez);
     if (lofted && s.t < 0.75) continue; // lofted balls fly over mid-lane defenders
     const along = s.t * dist * tMax;
-    const tb = lofted ? along / 14 : Math.min(groundTravelTime(v0, along), 4);
+    const tb = lofted ? along / loftSpeed(dist, world) : Math.min(groundTravelTime(v0, along), 4);
     const reach = o.isGK ? 1.6 : PLAYER.reach + 0.15;
     // A defender standing in the passing line right next to the passer will block it.
     if (s.t * dist < 2.5 && s.dist < 1.0 && s.t > 0) {
       success *= 0.35;
       continue;
     }
-    const to = Math.max(0, s.dist - reach) / (PLAYER.sprintSpeed * 0.9) + reactionTime;
+    let to = Math.max(0, s.dist - reach) / (PLAYER.sprintSpeed * 0.9) + reactionTime;
+    if (lofted && world.extendedContact && !o.isGK && turnsToChase(o, bx, bz, tx, tz)) to += TURN_TIME;
     const margin = to - tb;
     const risk = 1 / (1 + Math.exp(margin * 8));
     if (risk > r1) {
@@ -133,7 +151,7 @@ export function evaluatePass(world: World, passer: Player, receiver: Player, tx:
   success *= (1 - r1 * 0.92) * (1 - r2 * 0.46);
   // Receiver must get there before defenders.
   const rDist = hyp(tx - receiver.pos.x, tz - receiver.pos.z);
-  const tArrive = lofted ? dist / 14 : Math.min(groundTravelTime(v0, dist), 4);
+  const tArrive = lofted ? dist / loftSpeed(dist, world) : Math.min(groundTravelTime(v0, dist), 4);
   const tReceiver = Math.max(0, rDist - 0.5) / (PLAYER.sprintSpeed * 0.9);
   if (tReceiver > tArrive + 0.6) success *= 0.55;
   if (dist < 3) success *= 0.6;
@@ -151,7 +169,12 @@ export function evaluatePass(world: World, passer: Player, receiver: Player, tx:
     if (od > 12) continue;
     // Keepers claim high balls in their area from much further away.
     const reach = o.isGK ? (lofted && world.inPenaltyArea(tx, tz, o.team) ? 3 : 1.4) : PLAYER.reach;
-    const tOpp = Math.max(0, od - reach) / (PLAYER.sprintSpeed * 0.9) + reactionTime;
+    let tOpp = Math.max(0, od - reach) / (PLAYER.sprintSpeed * 0.9) + reactionTime;
+    // Referee Simulator: a defender facing the ball (upfield) must turn before chasing a ball played in
+    // behind him — the reason balls over the top work in real football.
+    if (lofted && world.extendedContact && !o.isGK) {
+      if (turnsToChase(o, bx, bz, tx, tz)) tOpp += TURN_TIME;
+    }
     maxRisk = Math.max(maxRisk, 1 / (1 + Math.exp((tOpp - tTake) * 6)));
   }
   // A ground pass to a team-mate's feet: they can shield it, so the lane check above is enough (measured:

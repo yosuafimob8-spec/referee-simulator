@@ -211,6 +211,8 @@ export interface MatchEvents extends WorldEvents {
 
 /** Manual mode: fouls / offsides / handballs stay open for the referee this long (s), then expire. */
 export const INCIDENT_WINDOW = 8;
+/** Distance (m) to a low ball at which an offside-positioned player is challenging for it (Law 11.2). */
+export const OFFSIDE_CHALLENGE_DIST = 1.4;
 /** Seconds of play kept around an incident for review (before, after). */
 export const INCIDENT_REPLAY = { before: 4, after: 2 } as const;
 const isIncidentOpenable = (i: IncidentEvent) => i.type === 'foul' || i.type === 'offside' || i.type === 'handball';
@@ -1303,6 +1305,7 @@ export class Match {
         this.possessionSince = w.time;
       }
       if (this.refereeMode === 'manual') this.expireIncidents(false);
+      if (this.rules.offside && this.world.extendedContact && this.offsideCandidates.size) this.checkOffsideInvolvement();
       // Goal?
       const gw = this.pitch.goalWidth / 2;
       if (Math.abs(ball.pos.x) > L2 + r && Math.abs(ball.pos.z) < gw && ball.pos.y < this.pitch.goalHeight) {
@@ -1612,7 +1615,34 @@ export class Match {
     };
   }
 
-  private offsideIncident(p: Player): OffsideEvent {
+  /**
+   * Law 11.2: an offside-positioned player also commits an offence by challenging for the ball — not only by
+   * touching it. Open Clutch XI counted touches only, so a forward who chased a ball over the top that the
+   * keeper or a defender reached first was never offside. Here: within playing distance of a low ball.
+   */
+  private checkOffsideInvolvement(): void {
+    const w = this.world;
+    const b = w.ball;
+    if (b.heldBy !== null || b.pos.y > 2.2) return;
+    for (const id of this.offsideCandidates) {
+      const p = w.players[id];
+      if (p.team !== this.offsideTeam || p.sentOff) continue;
+      if (hyp(b.pos.x - p.pos.x, b.pos.z - p.pos.z) > OFFSIDE_CHALLENGE_DIST) continue;
+      // Someone else (an opponent, typically) must be contesting it, or it is simply his ball: either way involved.
+      const inc = this.offsideIncident(p, 'challenged');
+      this.offsideCount[p.team]++;
+      if (this.refereeMode === 'manual') {
+        this.openIncident(inc);
+        this.offsideCandidates.delete(id); // one incident per offside position
+        return;
+      }
+      this.recordIncident(inc, 'penalised');
+      this.offsideOffence(p);
+      return;
+    }
+  }
+
+  private offsideIncident(p: Player, involvement: 'played' | 'challenged' = 'played'): OffsideEvent {
     const def: TeamId = p.team === 0 ? 1 : 0;
     const dir = this.world.attackDir(p.team);
     const atPass = this.offsideX[p.id];
@@ -1626,6 +1656,7 @@ export class Match {
       playerXAtPass: atPass,
       offsideLineX: this.offsideLineX,
       margin: (atPass - this.offsideLineX) * dir,
+      involvement,
       // Law 11.4: the indirect free kick is taken where the offence (becoming involved) occurred.
       suggestion: { restart: { kind: 'freeKick', team: def, at: { x: this.clampX(p.pos.x), z: this.clampZ(p.pos.z) }, indirect: true } },
     };

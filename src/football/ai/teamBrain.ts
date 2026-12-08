@@ -61,7 +61,7 @@ export const OFFSIDE_MISREAD = 0.3;
 /** Marking distance multiplier in 11v11. */
 export const MARK_LOOSENESS = 1.8;
 
-export const LINE_MISREAD = { mean: 0.85, sd: 1.0, min: -1.2, max: 2.8 } as const;
+export const LINE_MISREAD = { mean: 1.0, sd: 1.0, min: -1.2, max: 3 } as const;
 
 /** A candidate action with its utility and the factors behind it (for the dev overlay / audit). */
 type Option = { utility: number; label: string; kick?: KickRequest; dribble?: { x: number; z: number }; hold?: boolean; why?: string };
@@ -843,15 +843,15 @@ export class TeamBrain {
       // Referee Simulator: the ball over the top for a forward on the shoulder of the last defender. The
       // passer judges the line by eye, so a forward who has drifted just beyond it gets the ball too —
       // the most common source of offside in real matches.
-      if (world.extendedContact && t.role === 'FWD' && dist > 12 && (t.pos.x - p.pos.x) * dir > 6) {
+      if (world.extendedContact && t.role === 'FWD' && dist > 12 && dist < 38 && (t.pos.x - p.pos.x) * dir > 6) {
         const lineD = lastDefenderX(world, this.team) * dir;
         const depth = t.pos.x * dir - lineD;
         if (depth > -2.5 && depth < 3 && t.pos.x * dir < L2 - 8) {
-          const rx = clamp(t.pos.x + dir * 7, -L2 + 4, L2 - 4),
+          const rx = clamp(t.pos.x + dir * 4, -L2 + 4, L2 - 4),
             rz = clamp(t.pos.z * 0.9, -W2 + 3, W2 - 3);
           const evL = evaluatePass(world, p, t, rx, rz, prof.reaction * 0.8, true);
           let uL = evL.success * (0.35 + (evL.value - here) * 3.0) - (1 - evL.success) * lossCost * 0.8 + noise();
-          if (depth > 0) uL += OFFSIDE_MISREAD * 0.5;
+          if (depth > 0) uL += OFFSIDE_MISREAD;
           options.push({
             label: 'over the top',
             utility: uL,
