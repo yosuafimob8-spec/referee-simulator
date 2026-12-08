@@ -1,4 +1,4 @@
-# Football Engine API — Referee Simulator V0.1
+# Football Engine API — Referee Simulator V0.3
 
 Dokumen ini untuk tim Referee Engine / karier / UI (GPT). Kontraknya ada di
 [`src/shared/footballApi.ts`](src/shared/footballApi.ts) (tipe data murni, tanpa Three.js/DOM),
@@ -117,6 +117,11 @@ Semua insiden punya:
 | `CollisionEvent` | `playerA`, `playerB`, `impulse` (m/s), `playerDown`, `ballNearby` — fakta saja, `suggestion: null` |
 | `GoalEvent` | `team`, `scorerId`, `ownGoal`, `checks {fromIndirectRestart, fromThrowIn, offsideInPhase, handballInPhase, foulInPhase}` (id insiden terbuka di fase serangan itu), `suggestion {valid, restartIfDisallowed}` |
 | `BallOutEvent` | `line: touch | goal`, `lastTouchPlayer`, `suggestion.restart` |
+| `FoulEvent` kind `holding` | menarik jersey / memegang; `holding {duration, slowdown, offBall, pulledDown}` |
+| `DiveEvent` | diving: `playerId`, `facts {nearestId, nearestDistance, contact: false, lastContactAgo, insidePenaltyArea}`, saran IFK + kuning |
+| `InjuryEvent` | pemain cedera tetap terbaring: `playerId`, `causeId`, `severity: knock | serious`, `suggestion.stopPlay` |
+| `ConfrontationEvent` | keributan: `playerIds`, `violent`, `instigatorId`, `victimId`, saran kartu |
+| `WhistleEvent` | wasit meniup peluit tanpa keputusan (`whistle()`), saran drop ball |
 
 Catatan penting:
 - Handball memakai **geometri lengan yang nyata di simulasi** (`Player.armL/armR/armUp`), dan pose lengan yang sama
@@ -132,6 +137,8 @@ Semua mengembalikan `{ ok: boolean, reason?: string }`; penolakan juga memicu ev
 | Perintah | Kapan |
 |---|---|
 | `whistleKickoff()` | fase `kickoff` (setiap babak & setelah gol). Di `halfTime` memulai babak kedua. |
+| `whistle()` | **kapan saja saat bola hidup.** Bola mati, `WhistleEvent` dibuka (id di `reason`). Lalu `penalise(id insiden)`, `showCard`, atau `confirmRestart(whistleId, restart?)` (default drop ball). |
+| `setRefereePosition(x, z)` | posisi wasit (pemain) — supaya pemain bisa datang memprotes. Bukan keputusan. |
 | `penalise(id, override?)` | foul/offside/handball yang `open` atau `advantage`. Menghentikan permainan dan memberi restart saran (atau `override`, mis. `{ kind: 'penalty' }`). Bisa juga saat bola mati menunggu keputusan (pelanggaran sebelumnya menang atas gol/bola keluar). |
 | `playAdvantage(id)` | foul/handball `open` saat bola hidup. Kalau keuntungan tidak terjadi, panggil `penalise(id)` kemudian. |
 | `dismiss(id)` | tidak ada pelanggaran. |
@@ -172,6 +179,20 @@ Kirim perintah setelah `update()`, bukan dari dalam handler event, agar urutan l
 | `whistle` | `{ kind: 'short'|'long'|'final' }` |
 | `fullTime` | `{ score }` |
 | `commandRejected` | `{ command, reason }` |
+| `reaction` | `PlayerReaction { kind: appeal | protest | innocent | crowdReferee | confront | cardDismay | celebrateDecision, playerIds, team, intensity, incidentId, decisionCorrect }` — sudah terlihat di animasi; untuk suara/kamera/penilaian |
+
+### Bukti tanpa membocorkan jawaban
+
+`engine.evidence(id)` → `IncidentEvidence { id, type, time, minute, half, at, replayWindow, playerIds }`.
+Tidak berisi `suggestion`, `likelyOffence`, `severity`, kartu, atau `contact`. Tampilkan **hanya ini** ke pemain;
+pakai `IncidentEvent` lengkap (event `incident`) hanya untuk menilai keputusan setelahnya. `playerIds` diurutkan
+menurut id sehingga urutannya tidak menunjukkan siapa pelanggarnya.
+
+### Reaksi terhadap keputusan
+Setelah keputusan (auto atau perintah wasit), engine membandingkan dengan fakta. Keputusan salah →
+3–4 pemain tim yang dirugikan mendatangi `setRefereePosition` dan protes (`crowdReferee`, `decisionCorrect: false`);
+keputusan benar → satu-dua keluhan kecil. Diving yang diberi tendangan bebas untuk tim penyelam (lewat `stopPlay`)
+dihitung sebagai wasit tertipu.
 
 ## 8. Replay buffer — `engine.replay`
 
@@ -214,3 +235,6 @@ Viewer uji lengkap: `npm run dev` lalu buka `/?seed=7&mode=manual&bot=1&quality=
 
 ## Riwayat perubahan
 - **0.1.0** — versi awal kontrak.
+- **0.3.0** — tipe insiden `dive`, `injury`, `confrontation`, `whistle`; foul `holding`; `OffsideEvent.involvement`;
+  perintah `whistle()` dan `setRefereePosition()`; `engine.evidence(id)`; event `reaction`. Semua tambahan, tidak ada yang dihapus.
+- Catatan: simulasi deterministik per mesin JavaScript (Node dan Chrome bisa berbeda di bit terakhir fungsi matematika).

@@ -1,130 +1,169 @@
-# QA Report — Football Engine V0.1
+# QA Report — Football Engine V0.3
 
-Tanggal: 9 Desember 2026 · Branch `feature/football-engine` · Penguji: Claude (otomatis, headless)
+Tanggal: 9 Desember 2026 · Branch `feature/football-engine` · Penguji: Claude (otomatis, headless + rekaman browser)
 
-## Ringkasan
+> Unit test yang lulus **bukan** bukti gameplay bagus. Bukti gameplay di laporan ini: statistik 50 pertandingan
+> penuh, video rekaman pertandingan dan insiden (`qa/video/`), serta tangkapan layar. Batasan pengujian tertulis jujur di §6.
 
-| Target V0.1 | Status | Bukti |
-|---|---|---|
-| Pertandingan 3D AI vs AI 11v11 dari kick-off sampai peluit akhir | **Lulus** | 25/25 pertandingan selesai 2 babak, 0 crash, 0 NaN |
-| Pemain manusia 3D (bukan kapsul/placeholder) | **Lulus** | Model Quaternius CC0 (pria & wanita, 3 LOD) — tangkapan layar viewer |
-| Restart (kick-off, lemparan, korner, tendangan gawang, FK langsung/tidak langsung, penalti) | **Lulus** | Semua jenis muncul di soak; tes `match`, `rules`, `flow` |
-| Mode keputusan wasit manual (engine tidak memutuskan sendiri) | **Lulus** | `tests/engine-api.test.ts` + 5 pertandingan manual dengan bot wasit |
-| Animasi sepak bola natural (tendang, oper, sundul, tekel, sliding, jatuh, bangun, kiper) | **Sebagian** | 46 klip motion capture terpasang & tersinkron kontak; diverifikasi lewat contact sheet, belum di HP nyata |
-| Offside dalam permainan AI | **Gagal** | Deteksi lulus tes skenario, tetapi 0 offside di 25 pertandingan |
-| FPS & RAM di Android | **Belum terukur** | Tidak ada perangkat/GPU di lingkungan uji; lihat §4 |
+## 1. Ringkasan terhadap target V0.3 (pertandingan 10 menit nyata = 2 × 5 menit)
 
-## 1. Lingkungan uji
+| Target | Sasaran | Hasil 50 pertandingan (rata-rata [min–maks]) | Status |
+|---|---|---|---|
+| Tembakan | 15–25 | **16,0** [3–29] | tercapai (rata-rata) |
+| Tembakan tepat sasaran | 5–12 | **8,4** [2–18] | tercapai |
+| Pelanggaran | 15–25 | **15,9** [6–24] | batas bawah |
+| Offside | 2–6 | **0,8** [0–4] | **belum** |
+| Handball (insiden) | 0–3 | **0,64** [0–3]; 0,12 dinilai pelanggaran | tercapai |
+| Gol | natural | 2,3 [0–6], 2 laga 0-0 dari 40 auto | wajar |
+| Crash / NaN / pemain macet > 2 s | 0 | 0 / 0 / 0 (macet terlama 0,6 s) | tercapai |
+| Memori simulasi | stabil | heap akhir 17,0–20,2 MB, tidak naik antar laga | tercapai |
 
-- Node 22.23, Vitest 5.1, Chrome (headless, SwiftShader — render di CPU, tanpa GPU).
-- Simulasi: fixed step 120 Hz, seed deterministik. 1 babak = 300 detik nyata (2 × 5 menit).
-- Tidak ada perangkat Android dan tidak ada Android SDK di lingkungan ini (akses ke dl.google.com diblokir),
-  jadi APK tidak dibangun di sini — dibangun oleh workflow GitHub Actions `.github/workflows/android.yml`.
+Tidak ada kuota insiden dan tidak ada statistik yang dimanipulasi. Semua insiden berasal dari kejadian fisik di
+simulasi (posisi, kecepatan, kontak, lengan) dan dideteksi dari fakta itu.
 
-## 2. Tes otomatis
+## 2. Yang berubah sejak V0.1
 
-`npm test`: **162 tes lulus, 1 dilewati** (soak, dijalankan terpisah; 23 file), termasuk 148 tes bawaan Open Clutch XI dan tes baru:
+**AI (prioritas: pertandingan tidak membosankan)**
+- 5 gaya tim dari seed: *balanced, direct, wing play, possession, counter* (beda dorongan menembak, umpan silang,
+  bola panjang, langsung ke depan, kesabaran, pressing). Formasi 4-4-2 / 4-3-3 / 4-2-3-1 / 3-5-2.
+- Sirkulasi bola ke samping/belakang makin tidak menarik saat kesabaran habis; di sepertiga akhir dribel
+  menyamping dan menahan bola dikurangi; tembakan jarak jauh (sampai 35 m) dan umpan silang jadi pilihan nyata.
+- Bola terobosan / "over the top", bek harus berbalik untuk bola di belakangnya, garis bertahan bisa naik.
+- Tembakan naik dari 2–4 (Open Clutch XI asli) → 16 per pertandingan.
 
-| File | Yang diuji |
+**Insiden fisik (semua terlihat di animasi, bukan notifikasi)**
+- Tackle bersih dan pelanggaran tekel, jegal kaki dari tekel meleset, dorongan/benturan badan dari belakang.
+- **Menarik jersey / holding**: bek yang dilewati meraih lawan; lawan melambat atau jatuh; lengan bek terlihat menjangkau lawan.
+  Juga **tanpa bola**: saling tarik di kotak penalti saat umpan silang di udara.
+- **Diving**: penyerang dengan bakat "mudah jatuh" menjatuhkan diri saat bek mendekat tanpa kontak (fakta: jarak bek, tidak ada kontak).
+- **Handball**: dari kontak bola dengan geometri lengan di simulasi (lengan terbuka saat menghadang tembakan/umpan).
+- **Offside**: dari posisi saat bola dimainkan + keterlibatan (menyentuh bola **atau** merebut bola dalam jarak main, Law 11.2).
+- **Cedera**: pelanggaran keras dapat membuat pemain tetap terbaring sampai permainan dihentikan.
+- **Keributan**: setelah pelanggaran keras/kartu, pemain kedua tim berkerumun dan saling berhadapan; pemain temperamental bisa mendorong (violent conduct).
+- Pelanggaran di kotak penalti → saran penalti.
+
+**Reaksi pemain**
+- Meminta pelanggaran / offside / handball (satu tangan terangkat), pura-pura tidak bersalah (kedua telapak terbuka),
+  protes (tangan terbuka), mengerumuni wasit, berhadapan saat keributan, reaksi kartu.
+- Reaksi terhadap **keputusan benar vs salah**: keputusan salah memicu 3–4 pemain mengerumuni posisi wasit;
+  keputusan benar hanya keluhan kecil. Event `reaction` membawa `decisionCorrect` untuk penilaian Referee Engine.
+
+**API untuk GPT** (lihat `FOOTBALL_ENGINE_API.md`): `whistle()` kapan saja, `setRefereePosition()`,
+`evidence(id)` (siapa/di mana/kapan/jendela replay **tanpa** jawaban), tipe insiden baru `dive`, `injury`,
+`confrontation`, `whistle`, foul `holding`, event `reaction`.
+
+## 3. Pengujian 50 pertandingan
+
+Perintah: `SOAK=1 SOAK_N=40 SOAK_MANUAL=10 NODE_OPTIONS=--expose-gc npx vitest run tests/tools/soak.test.ts`
+Data mentah: [`docs/qa-soak-results-v03.json`](docs/qa-soak-results-v03.json). 40 pertandingan auto, 10 pertandingan
+manual (bot wasit memakai perintah API dengan jeda reaksi 0,6 s).
+
+| Jenis pelanggaran (50 laga) | Jumlah |
 |---|---|
-| `tests/engine-api.test.ts` | 2 babak, turun minum, tukar sisi, added time 1–6 menit, peluit akhir; snapshot state; kick-off menunggu peluit (manual); **mode manual tidak pernah memutuskan sendiri** (140 s tanpa perintah: 0 gol, 0 kartu, 0 insiden diputuskan, babak tidak berakhir); bot wasit menjalankan satu pertandingan penuh lewat perintah; perintah yang tidak sesuai ditolak; replay buffer (sample, pin, klip) |
-| `tests/handball.test.ts` | bola mengenai lengan terentang → insiden handball dengan fakta, `open` di manual, dihukum di auto; lengan di samping badan → bukan handball |
-| `tests/offside-incident.test.ts` | penyerang 4 m di belakang bek kedua terakhir menerima operan → offside dengan margin & garis yang benar; sejajar → tidak; auto → tendangan bebas tidak langsung |
-| `tests/football-anims.test.ts` | file klip berisi semua animasi kaki kiri/kanan & sisi; waktu kontak klip = waktu kontak simulasi |
+| Dorong/benturan | 292 |
+| Menarik/holding (termasuk tanpa bola) | 267 |
+| Tekel | 148 |
+| Jegal | 87 |
+| Sliding tackle | 0 (lihat §6) |
 
-## 3. Soak: 25 pertandingan penuh (20 auto + 5 manual dengan bot wasit)
+Diving 0,20 · cedera 0,52 · keributan 0,06 · kuning 0,5 · merah 0,06 · penalti 0,72 per pertandingan.
 
-Perintah: `SOAK=1 NODE_OPTIONS=--expose-gc npx vitest run tests/tools/soak.test.ts`.
-Data mentah per pertandingan: [`docs/qa-soak-results.json`](docs/qa-soak-results.json). Seed: 1000 + i·7919 (auto), 50000 + i·104729 (manual).
-Formasi bergiliran 4-4-2 / 4-3-3 / 4-2-3-1 / 3-5-2.
+### Statistik setiap pertandingan
 
-### Ketahanan
+| # | Seed | Mode | Styles | Skor | Tembakan (tepat) | Pelanggaran | Offside | Handball (pelanggaran) | Diving | Cedera | Keributan | Kuning/Merah | Penalti | Macet maks (s) | Selesai |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 1000 | auto | wing play / possession | 1–0 | 15 (5) | 20 | 0 | 1 (0) | 0 | 1 | 0 | 2/0 | 0 | 0.14 | ya |
+| 2 | 8919 | auto | balanced / direct | 2–3 | 15 (11) | 22 | 0 | 1 (0) | 0 | 0 | 0 | 2/0 | 3 | 0.16 | ya |
+| 3 | 16838 | auto | counter / balanced | 0–0 | 19 (10) | 21 | 0 | 0 (0) | 0 | 2 | 0 | 0/0 | 0 | 0.21 | ya |
+| 4 | 24757 | auto | possession / possession | 2–0 | 16 (7) | 10 | 0 | 0 (0) | 0 | 1 | 0 | 0/0 | 0 | 0.19 | ya |
+| 5 | 32676 | auto | possession / counter | 2–0 | 18 (7) | 10 | 1 | 2 (1) | 1 | 1 | 0 | 1/0 | 0 | 0.26 | ya |
+| 6 | 40595 | auto | direct / wing play | 0–0 | 12 (5) | 13 | 1 | 0 (0) | 1 | 0 | 0 | 1/0 | 0 | 0.25 | ya |
+| 7 | 48514 | auto | wing play / possession | 1–1 | 16 (5) | 13 | 1 | 0 (0) | 0 | 1 | 0 | 0/1 | 1 | 0.20 | ya |
+| 8 | 56433 | auto | direct / direct | 0–0 | 19 (7) | 17 | 0 | 2 (0) | 0 | 0 | 1 | 1/0 | 0 | 0.09 | ya |
+| 9 | 64352 | auto | direct / balanced | 1–3 | 23 (15) | 15 | 4 | 0 (0) | 0 | 1 | 0 | 0/0 | 2 | 0.26 | ya |
+| 10 | 72271 | auto | counter / counter | 1–2 | 11 (8) | 19 | 2 | 1 (0) | 0 | 0 | 0 | 1/0 | 0 | 0.31 | ya |
+| 11 | 80190 | auto | balanced / direct | 1–1 | 14 (10) | 18 | 0 | 0 (0) | 1 | 0 | 0 | 1/0 | 0 | 0.08 | ya |
+| 12 | 88109 | auto | counter / wing play | 0–0 | 7 (4) | 14 | 1 | 0 (0) | 0 | 0 | 0 | 0/0 | 0 | 0.06 | ya |
+| 13 | 96028 | auto | balanced / balanced | 1–1 | 15 (5) | 18 | 1 | 0 (0) | 0 | 0 | 1 | 1/0 | 1 | 0.14 | ya |
+| 14 | 103947 | auto | possession / possession | 0–2 | 25 (11) | 21 | 0 | 0 (0) | 0 | 2 | 0 | 0/0 | 0 | 0.19 | ya |
+| 15 | 111866 | auto | balanced / wing play | 1–0 | 13 (5) | 6 | 2 | 0 (0) | 0 | 0 | 0 | 0/0 | 0 | 0.05 | ya |
+| 16 | 119785 | auto | balanced / possession | 3–3 | 25 (18) | 10 | 1 | 0 (0) | 0 | 0 | 0 | 0/0 | 3 | 0.07 | ya |
+| 17 | 127704 | auto | wing play / counter | 0–1 | 13 (5) | 19 | 1 | 1 (0) | 1 | 2 | 0 | 2/1 | 1 | 0.33 | ya |
+| 18 | 135623 | auto | counter / direct | 6–0 | 19 (11) | 20 | 0 | 0 (0) | 1 | 0 | 0 | 1/0 | 1 | 0.23 | ya |
+| 19 | 143542 | auto | balanced / direct | 4–1 | 23 (13) | 19 | 0 | 1 (0) | 0 | 0 | 0 | 0/0 | 2 | 0.06 | ya |
+| 20 | 151461 | auto | wing play / balanced | 0–0 | 10 (4) | 16 | 1 | 2 (2) | 0 | 0 | 0 | 0/0 | 0 | 0.06 | ya |
+| 21 | 159380 | auto | wing play / direct | 1–0 | 8 (2) | 19 | 1 | 1 (1) | 0 | 4 | 0 | 1/0 | 0 | 0.38 | ya |
+| 22 | 167299 | auto | wing play / possession | 3–2 | 17 (11) | 10 | 1 | 2 (0) | 0 | 1 | 0 | 0/0 | 1 | 0.26 | ya |
+| 23 | 175218 | auto | counter / wing play | 0–0 | 9 (5) | 14 | 0 | 0 (0) | 0 | 0 | 0 | 0/0 | 0 | 0.08 | ya |
+| 24 | 183137 | auto | wing play / balanced | 2–1 | 8 (7) | 12 | 1 | 0 (0) | 0 | 0 | 0 | 0/0 | 0 | 0.11 | ya |
+| 25 | 191056 | auto | balanced / possession | 1–2 | 23 (14) | 12 | 0 | 0 (0) | 0 | 0 | 1 | 1/0 | 1 | 0.25 | ya |
+| 26 | 198975 | auto | possession / direct | 3–3 | 28 (14) | 17 | 0 | 0 (0) | 0 | 0 | 0 | 0/0 | 2 | 0.18 | ya |
+| 27 | 206894 | auto | direct / balanced | 3–2 | 15 (10) | 11 | 0 | 0 (0) | 0 | 0 | 0 | 0/0 | 1 | 0.15 | ya |
+| 28 | 214813 | auto | direct / balanced | 0–0 | 12 (6) | 10 | 1 | 1 (0) | 1 | 0 | 0 | 1/0 | 0 | 0.09 | ya |
+| 29 | 222732 | auto | counter / possession | 2–2 | 14 (5) | 18 | 1 | 0 (0) | 1 | 1 | 0 | 1/0 | 2 | 0.20 | ya |
+| 30 | 230651 | auto | possession / balanced | 3–1 | 27 (13) | 13 | 1 | 0 (0) | 0 | 0 | 0 | 1/0 | 2 | 0.61 | ya |
+| 31 | 238570 | auto | counter / balanced | 1–1 | 20 (12) | 13 | 0 | 0 (0) | 0 | 0 | 0 | 0/0 | 0 | 0.24 | ya |
+| 32 | 246489 | auto | direct / wing play | 0–1 | 16 (10) | 12 | 1 | 1 (0) | 0 | 0 | 0 | 1/0 | 0 | 0.11 | ya |
+| 33 | 254408 | auto | wing play / possession | 1–1 | 17 (4) | 15 | 0 | 1 (0) | 0 | 1 | 0 | 0/0 | 0 | 0.21 | ya |
+| 34 | 262327 | auto | direct / wing play | 0–2 | 29 (11) | 18 | 1 | 2 (0) | 0 | 1 | 0 | 0/0 | 1 | 0.18 | ya |
+| 35 | 270246 | auto | possession / direct | 1–2 | 20 (16) | 20 | 0 | 1 (0) | 0 | 0 | 0 | 0/0 | 2 | 0.08 | ya |
+| 36 | 278165 | auto | possession / direct | 0–1 | 9 (4) | 11 | 0 | 0 (0) | 0 | 0 | 0 | 0/0 | 0 | 0.57 | ya |
+| 37 | 286084 | auto | wing play / direct | 1–2 | 20 (11) | 21 | 2 | 0 (0) | 0 | 0 | 0 | 1/0 | 0 | 0.07 | ya |
+| 38 | 294003 | auto | counter / direct | 1–0 | 12 (6) | 17 | 1 | 1 (0) | 0 | 3 | 0 | 0/0 | 0 | 0.21 | ya |
+| 39 | 301922 | auto | direct / wing play | 0–0 | 3 (3) | 20 | 0 | 0 (0) | 0 | 1 | 0 | 0/0 | 0 | 0.16 | ya |
+| 40 | 309841 | auto | direct / balanced | 0–1 | 23 (15) | 11 | 1 | 0 (0) | 0 | 0 | 0 | 0/0 | 0 | 0.10 | ya |
+| 41 | 50000 | manual | wing play / wing play | 2–1 | 12 (6) | 15 | 1 | 0 (0) | 0 | 1 | 0 | 0/0 | 0 | 0.43 | ya |
+| 42 | 154729 | manual | counter / direct | 0–0 | 16 (6) | 15 | 3 | 0 (0) | 0 | 0 | 0 | 1/0 | 0 | 0.37 | ya |
+| 43 | 259458 | manual | balanced / possession | 0–2 | 14 (11) | 17 | 1 | 2 (1) | 2 | 0 | 0 | 2/1 | 1 | 0.12 | ya |
+| 44 | 364187 | manual | direct / counter | 1–2 | 23 (10) | 22 | 2 | 0 (0) | 0 | 0 | 0 | 0/0 | 0 | 0.12 | ya |
+| 45 | 468916 | manual | direct / wing play | 1–1 | 9 (7) | 14 | 0 | 1 (0) | 0 | 0 | 0 | 0/0 | 0 | 0.07 | ya |
+| 46 | 573645 | manual | balanced / counter | 1–4 | 12 (7) | 24 | 1 | 1 (0) | 1 | 1 | 0 | 1/0 | 3 | 0.12 | ya |
+| 47 | 678374 | manual | possession / possession | 1–0 | 4 (2) | 20 | 2 | 1 (0) | 0 | 0 | 0 | 0/0 | 1 | 0.36 | ya |
+| 48 | 783103 | manual | direct / direct | 1–2 | 18 (9) | 20 | 2 | 3 (0) | 0 | 0 | 0 | 0/0 | 2 | 0.20 | ya |
+| 49 | 887832 | manual | counter / wing play | 2–3 | 14 (8) | 15 | 1 | 1 (1) | 0 | 1 | 0 | 0/0 | 2 | 0.05 | ya |
+| 50 | 992561 | manual | balanced / direct | 2–0 | 18 (10) | 17 | 0 | 2 (0) | 0 | 0 | 0 | 1/0 | 1 | 0.20 | ya |
 
-| Metrik | Hasil (25 pertandingan) |
+## 4. Rekaman gameplay dan insiden
+
+Video dibuat dari viewer di Chrome dengan mode rekam deterministik (`scripts/record.mjs`): simulasi maju tepat
+1/30 s per frame lalu digambar, jadi video berjalan dengan kecepatan nyata meski render di server lambat.
+Insiden dicari di browser yang sama (`find:<tipe>`), karena hasil simulasi hanya identik bit-per-bit di mesin JS
+yang sama (Node dan Chrome berbeda pada angka transendental).
+
+| File | Isi |
 |---|---|
-| Selesai sampai peluit akhir, 2 babak | 25 / 25 |
-| Exception / crash | 0 |
-| Langkah dengan NaN posisi | 0 |
-| Pemain macet (ingin bergerak tapi kecepatan < 0,3 m/s) — episode > 2 s | 0 (terlama 0,42 s) |
-| Bola diam tanpa dikuasai saat bermain — terlama | 0,48 s |
-| Fase bola mati terlama (selain turun minum) | 2,8 s |
-| Waktu bola mati per pertandingan | rata-rata 33 s dari 600 s |
-| Heap Node di akhir pertandingan (setelah GC) | 16,7–19,4 MB, tidak naik antar pertandingan → **tidak ada indikasi memory leak di simulasi** |
-| Kecepatan simulasi headless | 67–102× waktu nyata (1 inti server) |
-| Biaya AI | 2,2–3,7 ms per detik simulasi |
+| `qa/video/08-gameplay-45s.mp4` | 45 detik pertandingan sebenarnya (kamera broadcast) |
+| `qa/video/01-holding.mp4`, `09-holding-close.mp4` | menarik jersey / holding |
+| `qa/video/02-dive.mp4` | diving |
+| `qa/video/03-confrontation.mp4` | keributan setelah pelanggaran |
+| `qa/video/04-offside.mp4` | pelari di belakang garis, offside 1,83 m, bek meminta offside |
+| `qa/video/05-handball.mp4` | bola mengenai lengan |
+| `qa/video/06-injury.mp4` | pemain cedera tetap terbaring |
+| `qa/video/07-wrong-call-protest.mp4` | mode manual, wasit membiarkan pelanggaran → protes |
+| `qa/video/10-slide-or-tackle.mp4` | tekel |
 
-### Sepak bola (rata-rata per pertandingan 2 × 5 menit, 20 pertandingan auto)
+File yang tidak ada berarti insiden itu tidak terjadi pada seed yang dicoba (lihat `qa/video/*.json`).
 
-| Metrik | Rata-rata (min–maks) | Catatan |
-|---|---|---|
-| Gol | 2,05 (0–5) | 2 dari 20 berakhir 0-0 |
-| Tembakan / tepat sasaran | 7,9 (2–15) / 4,7 | naik dari 2–4 di Open Clutch XI asli setelah penyesuaian AI 11v11 |
-| Operan / akurasi | 170 / 94 % | akurasi terlalu tinggi (sepak bola nyata ±80 %) |
-| Pelanggaran | 13,5 (9–21) | dorongan 55 %, tekel 31 %, menjegal 14 % |
-| Kartu kuning / merah | 0,6 / 0 | |
-| Penalti | 0,75 (0–3) | |
-| **Offside** | **0** | lihat masalah terbuka #1 |
-| Insiden handball | 0,15 (0–1), 0 pelanggaran | jarang — masalah #2 |
-| Tabrakan yang dilaporkan | 54 | fakta untuk Referee Engine |
-| Korner / lemparan / tendangan gawang | 0,6 / 5,4 / 1,6 | korner sedikit |
-| Durasi animasi aksi (total 20 pertandingan, detik-pemain) | Pass 1073, Tackle 795, Stumble 273, Throw 51, Dive 48, Kick 150, Header 35, Fallen 16, **Slide 6** | sliding tackle hampir tidak terjadi |
+## 5. Performa browser
 
-Mode manual (5 pertandingan, bot wasit menerapkan saran engine setelah jeda 0,6 s): semua selesai, semua
-keputusan lewat `RefereeCommands`, 15,6 pelanggaran dan 1,4 kartu kuning per pertandingan.
+Diukur di Chrome headless **tanpa GPU** (SwiftShader): FPS di sini bukan FPS HP. Biaya CPU (lihat V0.1, tidak berubah berarti):
+simulasi ±0,06 ms per langkah 120 Hz (CPU 4× lebih lambat: ±0,8 ms per frame 60 fps), animasi 22 pemain ±0,8 ms
+(4×: ±4,4 ms), ±100–150 draw call, 110–340 ribu segitiga tergantung kualitas. Geometri/tekstur GPU dan heap stabil.
 
-## 4. Browser: performa, RAM, kebocoran
+## 6. Batasan dan masalah terbuka (jujur)
 
-Diukur dengan `scripts/capture.mjs` di Chrome headless **tanpa GPU** (SwiftShader). Angka FPS di sini
-(±5–10 fps) adalah rasterisasi di CPU dan **tidak mewakili HP**. Yang bisa diukur dengan jujur adalah biaya CPU per frame:
+1. **Offside 0,8 per laga, di bawah target 2–6.** Kebanyakan offside berupa pelari di belakang garis yang merebut
+   bola dekat kiper. Penerima operan pendek di posisi offside masih jarang.
+2. **Sliding tackle hampir tidak pernah terjadi** (0 pelanggaran sliding di 50 laga), sehingga kartu kuning sedikit (0,5 per laga).
+3. **Dorongan masih jenis pelanggaran terbanyak.**
+4. **Reaksi pelatih dan pemain cadangan belum ada**: stadion tidak punya model bangku cadangan/pelatih. Event
+   `reaction` bisa dipakai GPT bila menambahkan bench.
+5. **Model setara PES 6 belum tercapai.** Model Quaternius CC0 tetap dipakai; tidak ada aset gratis berlisensi
+   distribusi yang jelas lebih baik. Perlu keputusan pemilik: model berbayar atau dibuat khusus.
+6. Mengerumuni wasit hanya terjadi saat bola mati; saat permainan jalan protes hanya berupa gestur.
+7. FPS dan RAM di HP Android nyata belum diukur (tidak ada perangkat/GPU di lingkungan uji).
+8. Simulasi deterministik per mesin JS, tidak antar Node ↔ Chrome.
 
-| Kualitas `low`, 640×360 | CPU normal | CPU diperlambat 4× (perkiraan HP kelas menengah) |
-|---|---|---|
-| Simulasi per langkah 1/120 s | ±0,06 ms | ±0,38 ms → ±0,8 ms per frame pada 60 fps |
-| Animasi 22 pemain + scene (`view.render`) | 0,8 ms (p95 1,4) | 4,4 ms (p95 10) |
-| Draw call / segitiga | ±100 / ±110 ribu | sama |
-| Heap JS | 33 → 37 MB selama 150 s (puncak 51 MB sebelum GC) | 44 → 41 MB |
-| Geometri / tekstur GPU (three.js) | 56 → 58 / 57 → 57 | stabil |
-
-Kesimpulan: anggaran CPU (±5–6 ms per frame di HP kelas menengah) muat dalam 16,7 ms (60 fps).
-**FPS GPU dan RAM di perangkat Android nyata belum diukur** — harus dilakukan dengan APK dari CI atau build web di Chrome Android.
-
-## 5. Animasi
-
-- 46 klip motion capture GameplayFootball (domain publik) di-retarget ke skeleton Quaternius 65 tulang
-  (`tools/retarget-gf.mjs`), versi kaki kiri & kanan dibuat dengan pencerminan. Diverifikasi visual lewat
-  contact sheet (`/anim.html?clip=…`): tendangan, sliding, jatuh berguling, diving kiper, sundulan lompat,
-  bangun dari tengkurap, tekel tampak seperti gerakan manusia tanpa sendi terpelintir.
-- Saat kontak di klip (titik kaki/kepala mengenai bola) dipetakan tepat ke saat kontak simulasi
-  (`contactClipTime`, diuji). Fase ancang-ancang dipercepat paling banyak 2,2×.
-- Jalan/lari/sprint tetap memakai klip Quaternius yang digerakkan fase langkah simulasi (sentuhan dribel = langkah kaki).
-- Belum: klip kontrol bola (trap/dada) belum dipakai; perayaan memakai pose prosedural Open Clutch XI.
-
-## 6. Masalah terbuka (prioritas)
-
-1. **Offside tidak pernah terjadi dalam permainan AI.** Deteksi benar (tes skenario), tetapi penyerang di posisi
-   offside hampir tidak pernah dioper bola: dalam 1 pertandingan ada 12–24 operan saat ada penyerang offside,
-   0–1 ke penyerang tersebut, dan bola tidak sampai. Penyesuaian yang sudah dicoba: salah baca garis oleh
-   penyerang, garis bertahan yang naik, lari ke belakang garis, bonus operan ke pelari, bola lambung "over the top".
-   Perlu kerja lanjutan pada evaluasi operan (`evaluatePass`).
-2. **Handball jarang** (0,15 per pertandingan): sedikit tembakan/umpan silang yang mengenai bek dengan lengan terbuka.
-3. **Pelanggaran didominasi dorongan** (55 %), sliding tackle hampir tidak ada, korner sedikit.
-4. **Akurasi operan 94 %** terlalu tinggi untuk 11v11.
-5. FPS/RAM di Android nyata belum diukur; APK belum diuji di perangkat.
-6. Build Android: workflow CI sudah ada, tetapi run pertamanya belum diperiksa (tidak ada akses GitHub Actions dari lingkungan ini).
-
-## 7. Build yang dapat diuji
-
-- **Web (langsung di Chrome Android):** artefak claude.ai "Referee Simulator — Football Engine V0.1" (privat milik
-  pemilik proyek; bagikan dari halamannya). Parameter lewat hash, mis. `#mode=manual&seed=7`.
-- **APK debug:** GitHub Actions `android-debug-apk` (artifact `referee-simulator-debug-apk`) di setiap push ke
-  `feature/**` / `main`. Lokal: `npm run android:apk` (butuh Android SDK).
-- **Lokal:** `npm run dev` → `http://localhost:5173/?seed=7&mode=auto`.
-
-## 8. Cara mengulang
-
-```bash
-npm ci && npm test
-SOAK=1 NODE_OPTIONS=--expose-gc npx vitest run tests/tools/soak.test.ts   # → qa/soak-results.json
-npm run build && node scripts/capture.mjs "seed=21&quality=low&bench=1&hud=0" qa/out/bench 150 640 360 1 1
-node scripts/capture.mjs "seed=21&quality=low&bench=1&hud=0" qa/out/bench4x 120 640 360 4 1   # CPU 4× lebih lambat
-```
+## 7. Riwayat
+- V0.1: lihat commit `cceb5d5` (fondasi, API, mode manual, animasi motion capture, 25 laga).
+- V0.3: dokumen ini.

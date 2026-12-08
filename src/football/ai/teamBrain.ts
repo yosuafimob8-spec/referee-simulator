@@ -480,7 +480,12 @@ export class TeamBrain {
         p.facing = Math.atan2(ball.pos.z - p.pos.z, ball.pos.x - p.pos.x);
         const inOwnBox = world.inPenaltyArea(p.pos.x, p.pos.z, this.team);
         const behind = Math.cos(carrier.facing) * Math.cos(p.facing) + Math.sin(carrier.facing) * Math.sin(p.facing) > 0.4;
-        const slide = !inOwnBox && behind && carrier.speed > 5.5 && exposure > 0.5 && world.rng.chance(0.3 * this.profile.tackle);
+        // Referee Simulator (11v11): sliding challenges also come from the side on a carrier running at pace,
+        // more readily from aggressive defenders — clean ones win the ball, mistimed ones are reckless fouls.
+        const side = Math.abs(Math.cos(carrier.facing) * Math.cos(p.facing) + Math.sin(carrier.facing) * Math.sin(p.facing)) < 0.5;
+        const slide = world.extendedContact
+          ? !inOwnBox && (behind || side) && carrier.speed > 4 && world.rng.chance(0.15 + 0.4 * p.aggression)
+          : !inOwnBox && behind && carrier.speed > 5.5 && exposure > 0.5 && world.rng.chance(0.3 * this.profile.tackle);
         cmd.tackle = slide ? 'slide' : 'stand';
         m.tackleCooldown = 1.3 - this.profile.tackle * 0.5;
       }

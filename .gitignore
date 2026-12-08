@@ -6,3 +6,5 @@ qa/out/
 android/app/build/
 android/.gradle/
 dist-artifact
+qa/video/*_frames/
+qa/out/
