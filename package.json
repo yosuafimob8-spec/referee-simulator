@@ -1,0 +1,31 @@
+{
+  "name": "referee-simulator",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Referee Simulator: 3D football referee simulation for Android (WebGL2, TypeScript, Three.js). Football Engine based on Open Clutch XI.",
+  "license": "EPL-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "soak": "node scripts/run-soak.mjs",
+    "retarget": "node tools/retarget-gf.mjs"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "4.5.1",
+    "@gltf-transform/extensions": "4.5.1",
+    "@gltf-transform/functions": "4.5.1",
+    "@types/node": "26.6.6",
+    "@types/three": "0.187.0",
+    "meshoptimizer": "1.3.0",
+    "puppeteer-core": "25.17.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vitest": "5.1.0"
+  }
+}
