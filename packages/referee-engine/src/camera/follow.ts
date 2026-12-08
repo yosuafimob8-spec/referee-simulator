@@ -1,0 +1,4 @@
+import type {Vec3} from '../shared/referee-contract.js';
+export type CameraPose={position:Vec3;target:Vec3};
+export function followCamera(previous:CameraPose,referee:Vec3,yaw:number,dt:number,distance=5,height=2.8):CameraPose{const t=1-Math.exp(-7*Math.max(0,Math.min(dt,0.1)));const desired={x:referee.x-Math.sin(yaw)*distance,y:referee.y+height,z:referee.z-Math.cos(yaw)*distance};const target={x:referee.x+Math.sin(yaw)*2,y:referee.y+1.4,z:referee.z+Math.cos(yaw)*2};const lerp=(a:Vec3,b:Vec3)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,z:a.z+(b.z-a.z)*t});return {position:lerp(previous.position,desired),target:lerp(previous.target,target)};}
+export function moveIntent(x:number,y:number,yaw:number,sprint:boolean){const len=Math.hypot(x,y);const k=len>1?1/len:1;const speed=sprint?6:3.4;return {x:(x*Math.cos(yaw)+y*Math.sin(yaw))*k*speed,y:0,z:(-x*Math.sin(yaw)+y*Math.cos(yaw))*k*speed};}

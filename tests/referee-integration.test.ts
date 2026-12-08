@@ -1,0 +1,8 @@
+import { describe,it,expect } from 'vitest';
+import { FootballEngine } from '../src/football/engine';
+import { applySelection, availableCalls } from '../src/referee/liveDecisions';
+import type { IncidentEvent } from '../src/shared/footballApi';
+describe('native human referee integration',()=>{
+ it('kickoff requires manual whistle and human official moves without moving the teams manually',()=>{const e=new FootballEngine({seed:7,refereeMode:'manual',halfLengthSeconds:60});const o=e.match.officials.referee;const x=o.x;e.match.officials.manualVelocity={x:3,z:0};for(let k=0;k<120;k++)e.step();expect(o.x).toBeGreaterThan(x);expect(e.getState().phase).toBe('kickoff');expect(e.commands.whistleKickoff().ok).toBe(true);for(let k=0;k<360;k++)e.step();expect(e.getState().phase).toBe('playing');expect(e.getState().players).toHaveLength(22);});
+ it('native controller resolves actual dead-ball incident without bot',()=>{const e=new FootballEngine({seed:3,refereeMode:'manual',halfLengthSeconds:60});e.commands.whistleKickoff();let i:IncidentEvent|undefined;for(let k=0;k<120*180;k++){e.step();i=e.getState().openIncidents.find(x=>x.type==='ballOut'||x.type==='goal');if(i)break;}expect(i).toBeDefined();if(!i||!(i.type==='goal'||i.type==='ballOut'))throw Error('No dead ball');expect(e.getState().phase).toBe('awaitingDecision');const call=i.type==='goal'?'goal':'restart';expect(availableCalls(i)).toContain(call);const restart=i.type==='ballOut'?i.suggestion.restart:{kind:'kickoff' as const,team:0 as const};expect(applySelection(e.commands,i,{call,restart,card:null,playerId:null},e.getState().players).result.ok).toBe(true);expect(e.getState().phase).not.toBe('awaitingDecision');});
+});

@@ -191,6 +191,7 @@ export class MatchView {
   private names: string[];
 
   // Match officials (referee, and assistants under Standard rules).
+  hideOfficialsForReview = false;
   private officialRigs: Footballer[] = [];
   private officialPoses: PoseInput[] = [];
   private officialAtlas: THREE.Texture | null = null;
@@ -735,7 +736,7 @@ export class MatchView {
     if (!this.officialRigs.length) return;
     const o = this.matchRef.officials;
     const list: Official[] = [o.referee, ...o.assistants];
-    const visible = this.matchRef.phase !== 'replay';
+    const visible = this.matchRef.phase !== 'replay' && !this.hideOfficialsForReview;
     for (let i = 0; i < this.officialRigs.length; i++) {
       const rig = this.officialRigs[i];
       rig.root.visible = visible;

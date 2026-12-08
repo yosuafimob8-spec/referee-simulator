@@ -12,6 +12,7 @@
  */
 
 import * as THREE from 'three';
+import { HumanReferee } from '../../referee/liveController';
 import { FootballEngine } from '../engine';
 import { Renderer, QUALITY } from '../../render/renderer';
 import { MatchView } from '../../render/matchView';
@@ -26,12 +27,13 @@ import type { Quality } from '../../shared/settings';
 const q = new URLSearchParams(location.search);
 const num = (k: string, d: number) => (q.has(k) ? Number(q.get(k)) : d);
 const seed = num('seed', Math.floor(Math.random() * 100000));
-const mode = q.get('mode') === 'manual' ? 'manual' : 'auto';
+const human = !q.has('mode') || (q.get('mode') === 'manual' && q.get('bot') === '0');
+const mode = human || q.get('mode') === 'manual' ? 'manual' : 'auto';
 const half = num('half', 300);
 const quality = (q.get('quality') as Quality) || 'medium';
 const tod = (q.get('tod') as TimeOfDay) || 'day';
 const speed = num('speed', 1);
-const bot = q.get('bot') !== '0';
+const bot = !human && q.get('bot') !== '0';
 const showHud = q.get('hud') !== '0';
 const bench = q.get('bench') === '1';
 
@@ -80,6 +82,7 @@ async function main(): Promise<void> {
   if (b.id === a.id) b = NATIONS[(seed + 1) % NATIONS.length];
   m.options.teamNames[0] = a.name;
   m.options.teamNames[1] = b.name;
+  if (human && !characters) throw Error('Model karakter 3D gagal dimuat; pertandingan tidak dimulai.');
   const view = new MatchView(m, [a, b], { ...QUALITY[quality] }, tod, characters, { renderer: renderer.renderer, surface }, 'mixed');
   renderer.scene.add(view.root);
   const env = view.env;
@@ -113,6 +116,8 @@ async function main(): Promise<void> {
   engine.on('card', (c) => say(`${c.card.toUpperCase()} card #${c.playerId}`));
   engine.on('phase', (p) => (qa.phase = p.phase));
 
+  const referee = human ? new HumanReferee(engine, view, cam.camera, stage) : null;
+  if (human) { hud.style.display = 'none'; log.style.display = 'none'; }
   let last = performance.now();
   let fpsAcc = 0,
     fpsN = 0,
@@ -123,9 +128,15 @@ async function main(): Promise<void> {
     const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
     last = now;
     try {
-      const alpha = engine.update(dt * speed);
+      referee?.beforeStep();
+      const alpha = referee?.reviewing ? 0 : engine.update(dt * speed);
       if (mode === 'manual' && bot) botReferee(engine, queue);
-      view.interpolate(engine.prevFrame, engine.frame, alpha);
+      const reviewFrame = referee?.reviewFrame(dt);
+      const prev = reviewFrame ?? engine.prevFrame;
+      const next = reviewFrame ?? engine.frame;
+      const blend = reviewFrame ? 1 : alpha;
+      view.hideOfficialsForReview = !!reviewFrame;
+      view.interpolate(prev, next, blend);
       celebrate = m.phase === 'goal' ? celebrate + dt : 0;
       cam.update(dt, {
         ball: view.ballPos,
@@ -135,7 +146,8 @@ async function main(): Promise<void> {
         subject: m.lastScorer !== null && m.phase === 'goal' ? view.playerPos[m.lastScorer] : null,
         players: view.playerPos,
       });
-      view.render(engine.prevFrame, engine.frame, alpha, dt, { humanId: null, passTarget: null, penAim: null, time: now / 1000, showIndicator: false }, cam.camera, m.phase === 'goal' ? 0.8 : 0.1, 0);
+      if (referee && !reviewFrame) referee.updateCamera(dt);
+      view.render(prev, next, blend, dt, { humanId: null, passTarget: null, penAim: null, time: now / 1000, showIndicator: false }, cam.camera, m.phase === 'goal' ? 0.8 : 0.1, 0);
       if (q.get('raw') === '1') renderer.renderer.render(renderer.scene, cam.camera);
       else renderer.render(cam.camera);
     } catch (err) {
@@ -150,6 +162,7 @@ async function main(): Promise<void> {
       fpsAcc = 0;
       fpsN = 0;
     }
+    referee?.refresh(dt);
     qa.frames++;
     if (bench) {
       qa.frameMs.push(dt * 1000);
@@ -165,7 +178,7 @@ async function main(): Promise<void> {
     qa.finished = engine.finished;
     qa.ready = true;
     qa.cam = [cam.camera.position.x, cam.camera.position.y, cam.camera.position.z, cam.camera.up.y, cam.camera.quaternion.x, cam.camera.quaternion.y, cam.camera.quaternion.z, cam.camera.quaternion.w, cam.camera.fov, cam.camera.projectionMatrix.elements[5], cam.camera.aspect, view.root.matrixWorld.elements[5], renderer.scene.matrixWorld.elements[5], cam.camera.near, cam.camera.far];
-    if (showHud && qa.frames % 6 === 0) {
+    if (!human && showHud && qa.frames % 6 === 0) {
       const st = m.stats;
       hud.textContent =
         `${m.teamName(0)} ${m.score[0]} – ${m.score[1]} ${m.teamName(1)}   ${c.minute}'${c.regulationOver ? ` +${Math.ceil(c.addedElapsed)} (${c.addedMinutes})` : ''}  H${c.half}\n` +

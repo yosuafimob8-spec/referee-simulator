@@ -72,6 +72,8 @@ export class Officials {
   /** Readable log of every signal shown (tests, accessibility announcements). */
   readonly log: Array<{ who: Official['role']; signal: string; t: number }> = [];
   private time = 0;
+  /** Optional human world-space movement, metres per second; null preserves automatic positioning. */
+  manualVelocity: { x: number; z: number } | null = null;
 
   constructor(
     readonly pitchLength: number,
@@ -129,7 +131,18 @@ export class Officials {
     const side = s.ballX >= 0 ? 1 : -1;
     const tx = clamp(s.ballX - side * Math.min(14, s.pitchLength * 0.14), -L2 + 4, L2 - 4);
     const tz = clamp(s.ballZ * 0.35 + side * Math.min(10, W2 * 0.45), -W2 + 3, W2 - 3);
-    this.move(r, tx, tz, REF_SPEED, dt, s.ballX, s.ballZ);
+    if (this.manualVelocity) {
+      const v = this.manualVelocity;
+      const k = Math.min(1, dt * 9);
+      r.vx += (v.x - r.vx) * k;
+      r.vz += (v.z - r.vz) * k;
+      const nx = clamp(r.x + r.vx * dt, -L2 + 1, L2 - 1);
+      const nz = clamp(r.z + r.vz * dt, -W2 + 1, W2 - 1);
+      if (nx !== r.x + r.vx * dt) r.vx = 0;
+      if (nz !== r.z + r.vz * dt) r.vz = 0;
+      r.x = nx; r.z = nz;
+      r.facing = Math.atan2(s.ballZ - r.z, s.ballX - r.x);
+    } else this.move(r, tx, tz, REF_SPEED, dt, s.ballX, s.ballZ);
     // Assistants: level with the offside line or the ball in their half, on their touchline.
     const ar0 = this.assistants[0],
       ar1 = this.assistants[1];
