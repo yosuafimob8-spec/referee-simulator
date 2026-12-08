@@ -13,14 +13,14 @@
 
 import * as THREE from 'three';
 import { HumanReferee } from '../../referee/liveController';
-import { FootballEngine } from '../engine';
+import { FootballEngine } from '../../football/engine';
 import { Renderer, QUALITY } from '../../render/renderer';
 import { MatchView } from '../../render/matchView';
 import { loadSurfaceTextures } from '../../render/environment';
 import type { TimeOfDay } from '../../render/stadium';
 import { CameraRig } from '../../camera/camera';
 import { loadCharacterAssets } from '../../animation/characters/assets';
-import { NATIONS } from '../nations';
+import { NATIONS } from '../../football/nations';
 import type { IncidentEvent } from '../../shared/footballApi';
 import type { Quality } from '../../shared/settings';
 

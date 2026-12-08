@@ -26,11 +26,23 @@ page.on('pageerror', (e) => logs.push(`pageerror: ${e.message}`));
 if (+throttle > 1) { const c = await page.createCDPSession(); await c.send('Emulation.setCPUThrottlingRate', { rate: +throttle }); }
 await page.goto(`http://localhost:${port}/?${query}`, { waitUntil: 'load' });
 if (!process.env.ROOT) await page.waitForFunction('window.__engineQA && window.__engineQA.ready', { timeout: 120000 });
+if (process.env.HUMAN_CAPTURE === '1') {
+  await page.screenshot({path: out + '-kickoff.png'});
+  const started = await page.evaluate(() => {
+    const b = [...document.querySelectorAll('button')].find(b => b.textContent === 'Peluit kickoff' && !b.disabled);
+    if (!b) return false;
+    b.click(); return true;
+  });
+  if (!started) throw Error('Human kickoff button unavailable');
+  await page.waitForFunction(() => window.__engineQA?.phase === 'playing', {timeout: 90000});
+  await page.keyboard.down('w');
+}
 const n = +shots;
 for (let i = 0; i < n; i++) {
   await new Promise((r) => setTimeout(r, (+secs * 1000) / n));
   await page.screenshot({ path: `${out}-${i}.png` });
 }
+if (process.env.HUMAN_CAPTURE === '1') await page.keyboard.up('w');
 const qa = (await page.evaluate(() => window.__engineQA)) ?? { frameMs: [], heapMB: [], errors: [] };
 const ft = qa.frameMs.slice(30).sort((a, b) => a - b);
 const pct = (p) => ft.length ? ft[Math.min(ft.length - 1, Math.floor(ft.length * p))] : 0;
