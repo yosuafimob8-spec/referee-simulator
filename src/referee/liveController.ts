@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import type { FootballEngine } from '../football/engine';
 import type { MatchView } from '../render/matchView';
 import { Frame } from '../football/frames';
-import type { IncidentEvent, RestartDecision, TeamSide, CardColor, CommandResult, PlayerState } from '../shared/footballApi';
+import type { IncidentEvent, RestartDecision, CardColor, CommandResult, PlayerState } from '../shared/footballApi';
 import { expected, applySelection, type Selection } from './liveDecisions';
 import { aimedPlayer, chooseIncident, opposite, separateReferee, type Offence } from './interaction';
 import { applyReport, loadCareer, newCareer, ranks } from '../../packages/referee-engine/src/career/progression';
@@ -13,7 +13,6 @@ type RecordEntry={incident:IncidentEvent;correct?:boolean;critical:boolean};
 type Action={label:string;icon:string;run:()=>void;tone?:string};
 type Menu='main'|'restart'|'team'|'card';
 const kicks:ReadonlyArray<{label:string;kind:RestartDecision['kind'];indirect?:boolean}>=[{label:'Bebas langsung',kind:'freeKick'},{label:'Bebas tidak langsung',kind:'freeKick',indirect:true},{label:'Penalti',kind:'penalty'},{label:'Lemparan',kind:'throwIn'},{label:'Sepak pojok',kind:'corner'},{label:'Tendangan gawang',kind:'goalKick'}];
-const restartName=(r:RestartDecision)=>r.kind==='freeKick'?(r.indirect?'Bebas tidak langsung':'Bebas langsung'):r.kind==='penalty'?'Penalti':r.kind==='throwIn'?'Lemparan':r.kind==='corner'?'Sepak pojok':r.kind==='goalKick'?'Tendangan gawang':'Dropped ball';
 const phaseLabel=(p:string)=>p==='halfTime'?'Istirahat':p==='fullTime'?'Selesai':p==='awaitingDecision'?'Bola mati':p==='kickoff'?'Kickoff':p==='stoppage'||p==='restart'?'Restart':'Bola hidup';
 
 export class HumanReferee{
