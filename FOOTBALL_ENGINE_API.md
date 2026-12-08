@@ -1,8 +1,8 @@
 # Football Engine API — Referee Simulator V0.1
 
 Dokumen ini untuk tim Referee Engine / karier / UI (GPT). Kontraknya ada di
-[`src/shared/footballApi.ts`](../src/shared/footballApi.ts) (tipe data murni, tanpa Three.js/DOM),
-implementasinya di [`src/football/engine.ts`](../src/football/engine.ts) (`FootballEngine`).
+[`src/shared/footballApi.ts`](src/shared/footballApi.ts) (tipe data murni, tanpa Three.js/DOM),
+implementasinya di [`src/football/engine.ts`](src/football/engine.ts) (`FootballEngine`).
 
 > Status V0.1: semua tipe dan perintah di bawah sudah ada dan diuji (`tests/engine-api.test.ts`,
 > `tests/handball.test.ts`, `tests/offside-incident.test.ts`). Batasan yang diketahui ada di bagian akhir.
@@ -210,7 +210,7 @@ Viewer uji lengkap: `npm run dev` lalu buka `/?seed=7&mode=manual&bot=1&quality=
 - Holding, menarik baju, simulasi (diving) belum dimodelkan.
 - `deliberate` handball selalu `false` (AI tidak pernah sengaja memegang bola).
 - Offside: satu sentuhan lawan mana pun mereset (penyederhanaan "deliberate play" Law 11).
-- Lihat `docs/QA_REPORT.md` untuk angka hasil uji dan masalah kualitas yang masih terbuka.
+- Lihat `QA_REPORT.md` untuk angka hasil uji dan masalah kualitas yang masih terbuka.
 
 ## Riwayat perubahan
 - **0.1.0** — versi awal kontrak.

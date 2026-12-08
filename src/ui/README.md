@@ -1,1 +1,1 @@
-# src/ui — dikerjakan GPT (lihat docs/TEAM_RESPONSIBILITIES.md)
+# src/ui — dikerjakan GPT (lihat TEAM_RESPONSIBILITIES.md)

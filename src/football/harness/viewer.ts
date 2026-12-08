@@ -23,12 +23,14 @@ import { NATIONS } from '../nations';
 import type { IncidentEvent } from '../../shared/footballApi';
 import type { Quality } from '../../shared/settings';
 
-const q = new URLSearchParams(location.search);
+// Parameters from the query string, or from the #hash (hosts such as a claude.ai artifact pass only a hash).
+const q = new URLSearchParams(location.search || location.hash.slice(1));
 const num = (k: string, d: number) => (q.has(k) ? Number(q.get(k)) : d);
 const seed = num('seed', Math.floor(Math.random() * 100000));
 const mode = q.get('mode') === 'manual' ? 'manual' : 'auto';
 const half = num('half', 300);
-const quality = (q.get('quality') as Quality) || 'medium';
+const touch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+const quality = (q.get('quality') as Quality) || (touch ? 'low' : 'medium');
 const tod = (q.get('tod') as TimeOfDay) || 'day';
 const speed = num('speed', 1);
 const bot = q.get('bot') !== '0';

@@ -6,9 +6,9 @@ Simulasi wasit sepak bola 3D untuk Android (WebGL2, TypeScript, Three.js).
 - **Referee Engine, karier, kamera, UI** (GPT): `src/referee`, `src/career`, `src/camera`, `src/ui`.
 
 Dokumen:
-- [docs/FOOTBALL_ENGINE_API.md](docs/FOOTBALL_ENGINE_API.md) — API untuk Referee Engine
-- [docs/TEAM_RESPONSIBILITIES.md](docs/TEAM_RESPONSIBILITIES.md) — pembagian tugas dan aturan kerja
-- [docs/QA_REPORT.md](docs/QA_REPORT.md) — hasil pengujian
+- [FOOTBALL_ENGINE_API.md](FOOTBALL_ENGINE_API.md) — API untuk Referee Engine
+- [TEAM_RESPONSIBILITIES.md](TEAM_RESPONSIBILITIES.md) — pembagian tugas dan aturan kerja
+- [QA_REPORT.md](QA_REPORT.md) — hasil pengujian
 - [docs/AUDIT.md](docs/AUDIT.md) — audit sumber dan lisensi
 
 ## Menjalankan

@@ -66,6 +66,19 @@ export interface CharacterAssets {
 export const LOCOMOTION_CLIPS = ['Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop'] as const;
 
 const base = (import.meta.env?.BASE_URL ?? './') + 'assets/';
+/**
+ * Model file name. Builds for hosts that cannot serve .glb (e.g. a claude.ai artifact) are made with
+ * VITE_GLTF_JSON=1 and ship each model as embedded-buffer glTF JSON (scripts/glb-to-json.mjs).
+ */
+const wrapped = !!import.meta.env?.VITE_GLTF_JSON;
+async function loadModel(loader: GLTFLoader, url: string, onProgress?: (e: ProgressEvent) => void): Promise<GLTF> {
+  if (!wrapped) return loader.loadAsync(url, onProgress);
+  const res = await fetch(url + '.json');
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  const b64 = ((await res.json()) as { glb: string }).glb;
+  const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  return loader.parseAsync(bin.buffer, '');
+}
 
 /**
  * Load and prepare every character asset once at boot: both bodies, hairstyles and clips (baked for the
@@ -79,8 +92,7 @@ export async function loadCharacterAssets(onProgress?: (f: number) => void): Pro
   const progress = new Array(files.length).fill(0);
   const report = () => onProgress?.(progress.reduce((a, b) => a + b, 0) / files.length);
   const load = (f: string, i: number) =>
-    loader
-      .loadAsync(base + f, (e) => {
+    loadModel(loader, base + f, (e) => {
         if (e.total) {
           progress[i] = e.loaded / e.total;
           report();
@@ -108,7 +120,7 @@ export async function loadCharacterAssets(onProgress?: (f: number) => void): Pro
     });
   // Football motion capture (retargeted GameplayFootball clips, public domain). Optional: without it the
   // footballers fall back to Open Clutch XI's procedural kicks, tackles and headers.
-  const football = optional(loader.loadAsync(base + 'anims_football.glb'));
+  const football = optional(loadModel(loader, base + 'anims_football.glb'));
   const [body, hairGltf, anims, light, dark, bodyF, lightF, darkF] = await Promise.all([
     load(files[0], 0),
     load(files[1], 1),

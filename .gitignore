@@ -5,3 +5,4 @@ qa/out/
 .DS_Store
 android/app/build/
 android/.gradle/
+dist-artifact

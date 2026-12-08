@@ -26,7 +26,7 @@ sebebasnya, selama kontrak itu tetap dipatuhi.
 1. **Branch:** Claude bekerja di `feature/football-engine`. GPT membuat branch sendiri (mis. `feature/referee-engine`)
    dari `feature/football-engine`. Gabungkan lewat pull request ke `main`.
 2. **Kontrak API:** perubahan pada `src/shared/footballApi.ts` harus *backward compatible* (menambah field boleh;
-   mengganti nama / menghapus harus disepakati dan dicatat di bagian "Riwayat perubahan" pada `docs/FOOTBALL_ENGINE_API.md`).
+   mengganti nama / menghapus harus disepakati dan dicatat di bagian "Riwayat perubahan" pada `FOOTBALL_ENGINE_API.md`).
 3. **Referee Engine tidak mengubah state simulasi secara langsung.** Semua keputusan lewat `engine.commands.*`
    (`RefereeCommands`). Membaca state lewat `engine.getState()`, event `engine.on(...)` dan `engine.replay`.
 4. **Football Engine tidak membuat keputusan akhir di mode manual.** Engine hanya mendeteksi insiden dan memberi

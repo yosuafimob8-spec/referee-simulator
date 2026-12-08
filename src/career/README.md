@@ -1,1 +1,1 @@
-# src/career — dikerjakan GPT (lihat docs/TEAM_RESPONSIBILITIES.md)
+# src/career — dikerjakan GPT (lihat TEAM_RESPONSIBILITIES.md)
