@@ -45,7 +45,7 @@ describe('gameplay equality', () => {
     });
   it('nothing in the deterministic simulation (src/football, src/physics) imports rendering, UI or appearance code', () => {
     for (const f of [...simFiles('src/football'), ...simFiles('src/physics')]) {
-      if (f.endsWith('replayDirector.ts')) continue; // presentation-side replay timing (no rendering imports either)
+      if (f.endsWith('replayDirector.ts') || f.includes('/harness/')) continue; // replay timing / the dev viewer (presentation)
       const src = readFileSync(f, 'utf8');
       expect(src, f).not.toMatch(/from '\.\.\/(\.\.\/)?(render|game|ui|camera|referee|career|animation\/characters)\//);
       expect(src, f).not.toMatch(/from 'three/);

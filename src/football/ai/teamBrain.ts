@@ -17,6 +17,7 @@ import { World } from '../world';
 import { Situation } from './situation';
 import { chooseClearance, evaluatePass, evaluateShot, nearestOpponent, positionValue } from './evaluate';
 import { arrive, lastDefenderX, moveTo, slotPosition, TacticalContext } from './tactics';
+import { inOffsidePosition } from '../rules';
 import { KeeperMemory, newKeeperMemory, thinkKeeper } from './goalkeeper';
 import { Vec2, clamp, hyp } from '../../shared/core/math';
 
@@ -53,6 +54,13 @@ interface Memory {
  * forwards gamble on the line and are sometimes caught a few centimetres to a metre or two off; without
  * this the AI held a perfect line and never produced an offside for the referee to judge.
  */
+/** Weight on forward progress for passes in 11v11 (1 = Open Clutch XI). */
+export const DIRECTNESS = 1.6;
+/** Extra appeal of a pass to a forward who is (unknowingly) in an offside position. */
+export const OFFSIDE_MISREAD = 0.3;
+/** Marking distance multiplier in 11v11. */
+export const MARK_LOOSENESS = 1.8;
+
 export const LINE_MISREAD = { mean: 0.85, sd: 1.0, min: -1.2, max: 2.8 } as const;
 
 /** A candidate action with its utility and the factors behind it (for the dev overlay / audit). */
@@ -455,7 +463,9 @@ export class TeamBrain {
     const dx = g.x - o.pos.x,
       dz = g.z - o.pos.z;
     const d = hyp(dx, dz) || 1;
-    const md = this.profile.markDistance;
+    // Referee Simulator: 11v11 markers stand off a little (zonal-ish), as real back lines do; tight
+    // man-marking everywhere left carriers no forward option.
+    const md = this.profile.markDistance * (world.extendedContact ? MARK_LOOSENESS : 1);
     // Goal-side and slightly ball-side of the opponent.
     const bx = ball.pos.x - o.pos.x,
       bz = ball.pos.z - o.pos.z;
@@ -762,10 +772,13 @@ export class TeamBrain {
     const shot = evaluateShot(world, this.team, ball.pos.x, ball.pos.z, p.id);
     // A shot just below the quality threshold from the edge of the box is a reasonable attempt in 11v11
     // (the alternative is usually dribbling into a crowd); elsewhere it stays discouraged.
-    const belowThresholdShot = elevenASide && shot.distance < 21 ? -0.03 : -0.12;
+    // Referee Simulator (Standard 11v11): edge-of-the-box and long-range attempts are part of real matches
+    // (about a third of shots come from outside the area), and they create blocks, deflections and corners.
+    const rs = world.extendedContact;
+    const belowThresholdShot = elevenASide && shot.distance < (rs ? 25 : 21) ? (rs ? 0.02 : -0.03) : -0.12;
     // no hopeful punts — a shot needs a real chance (and long range costs extra).
-    const longRange = Math.max(0, shot.distance - 22) * 0.025;
-    if (!p.isGK && shot.quality > Math.max(prof.shotThreshold * 0.5, 0.07) && shot.distance < 27) {
+    const longRange = Math.max(0, shot.distance - (rs ? 24 : 22)) * 0.025;
+    if (!p.isGK && shot.quality > Math.max(prof.shotThreshold * (rs ? 0.4 : 0.5), 0.06) && shot.distance < (rs ? 30 : 27)) {
       const goalX = dir * L2;
       const power = clamp(0.5 + shot.distance / 34, 0.5, 0.9);
       const curl = shot.distance > 12 && rng.chance(0.4) ? Math.sign(shot.aimZ) * dir * 0.6 : 0;
@@ -818,9 +831,35 @@ export class TeamBrain {
       // Losing the ball is costly (more so deep in our own half): favour safe, patient circulation.
       const lossCost = 0.45 + (1 - positionValue(world, this.team, ball.pos.x, ball.pos.z)) * 0.5;
       const sure = ev.success * ev.success;
-      let u = sure * (0.3 + gain * (3.0 + m.patience * 0.8)) - (1 - ev.success) * lossCost + noise();
+      // Referee Simulator: 11v11 teams play forward more readily (Open Clutch XI's 11v11 recycled the ball
+      // in its own half and rarely reached the final third — few shots, no offside situations).
+      const direct = world.extendedContact && gain > 0 ? DIRECTNESS : 1;
+      let u = sure * (0.3 + gain * (3.0 * direct + m.patience * 0.8)) - (1 - ev.success) * lossCost + noise();
       if (underPressure) u += 0.12;
       if (t.id === ctx.humanId) u += 0.08; // AI teammates like involving the human
+      // Referee Simulator: a passer can't judge the offside line exactly — a forward who has drifted just
+      // beyond it still looks like the best ball in behind (the source of most offside calls).
+      if (world.extendedContact && t.role === 'FWD' && (t.pos.x - p.pos.x) * dir > 4 && inOffsidePosition(t, world.players, ball.pos.x, dir)) u += OFFSIDE_MISREAD;
+      // Referee Simulator: the ball over the top for a forward on the shoulder of the last defender. The
+      // passer judges the line by eye, so a forward who has drifted just beyond it gets the ball too —
+      // the most common source of offside in real matches.
+      if (world.extendedContact && t.role === 'FWD' && dist > 12 && (t.pos.x - p.pos.x) * dir > 6) {
+        const lineD = lastDefenderX(world, this.team) * dir;
+        const depth = t.pos.x * dir - lineD;
+        if (depth > -2.5 && depth < 3 && t.pos.x * dir < L2 - 8) {
+          const rx = clamp(t.pos.x + dir * 7, -L2 + 4, L2 - 4),
+            rz = clamp(t.pos.z * 0.9, -W2 + 3, W2 - 3);
+          const evL = evaluatePass(world, p, t, rx, rz, prof.reaction * 0.8, true);
+          let uL = evL.success * (0.35 + (evL.value - here) * 3.0) - (1 - evL.success) * lossCost * 0.8 + noise();
+          if (depth > 0) uL += OFFSIDE_MISREAD * 0.5;
+          options.push({
+            label: 'over the top',
+            utility: uL,
+            why: ex ? `to #${t.id}: success ${f2(evL.success)}, depth ${depth.toFixed(1)} m` : undefined,
+            kick: { kind: 'lob', power: 0.55, dir: { x: rx - ball.pos.x, z: rz - ball.pos.z }, target: { x: rx, z: rz }, receiver: t.id, error: prof.passError },
+          });
+        }
+      }
       options.push({
         label: 'pass',
         utility: u,
