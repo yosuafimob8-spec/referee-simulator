@@ -36,12 +36,22 @@ if (process.env.HUMAN_CAPTURE === '1') {
   if (!started) throw Error('Human kickoff button unavailable');
   await page.waitForFunction(() => window.__engineQA?.phase === 'playing', {timeout: 90000});
   const hud = await page.evaluate(() => {
-    const panel = document.querySelector('.ref-game .panel');
-    const menu = document.querySelector('.ref-game .dock .primary:not([hidden])');
-    return {panelHidden: !!panel && getComputedStyle(panel).display === 'none', menuText:menu?.textContent, width:innerWidth,height:innerHeight};
+    const wheel=document.querySelector('.ref-v3 .wheel');
+    return {build:document.querySelector('.ref-v3')?.dataset.build,wheelHidden:!!wheel&&getComputedStyle(wheel).display==='none',selects:document.querySelectorAll('.ref-v3 select').length,width:innerWidth,height:innerHeight};
   });
-  if (!hud.panelHidden) throw Error('HUD panel blocks ordinary gameplay: '+JSON.stringify(hud));
-  console.log('Compact HUD check: '+JSON.stringify(hud));
+  if(hud.build!=='V0.3-GPT'||!hud.wheelHidden||hud.selects!==0)throw Error('HUD failed: '+JSON.stringify(hud));
+  console.log('V0.3 HUD check: '+JSON.stringify(hud));
+  await page.screenshot({path:out+'-first-person.png'});
+  await page.keyboard.press('c');
+  await page.waitForFunction(()=>document.querySelector('.ref-v3 .camera')?.textContent==='Kamera 1P');
+  await page.screenshot({path:out+'-third-person.png'});
+  await page.keyboard.press('c');
+  await page.keyboard.press('Space');
+  await page.waitForFunction(()=>{const el=document.querySelector('.ref-v3 .wheel');return el&&getComputedStyle(el).display!=='none';});
+  await page.screenshot({path:out+'-radial.png'});
+  const choice=await page.evaluate(()=>{const b=[...document.querySelectorAll('.ref-v3 .slice')].find(x=>x.getAttribute('aria-label')==='Peluit keliru');if(!b)return false;b.click();return true;});
+  if(!choice)throw Error('Wrong-whistle option missing');
+  await page.waitForFunction(()=>{const el=document.querySelector('.ref-v3 .wheel');return el&&getComputedStyle(el).display==='none';});
   await page.keyboard.down('w');
 }
 const n = +shots;

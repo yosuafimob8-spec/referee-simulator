@@ -192,6 +192,7 @@ export class MatchView {
 
   // Match officials (referee, and assistants under Standard rules).
   hideOfficialsForReview = false;
+  hideHumanReferee = false;
   private officialRigs: Footballer[] = [];
   private officialPoses: PoseInput[] = [];
   private officialAtlas: THREE.Texture | null = null;
@@ -739,8 +740,8 @@ export class MatchView {
     const visible = this.matchRef.phase !== 'replay' && !this.hideOfficialsForReview;
     for (let i = 0; i < this.officialRigs.length; i++) {
       const rig = this.officialRigs[i];
-      rig.root.visible = visible;
-      if (!visible) continue;
+      rig.root.visible = visible && !(i === 0 && this.hideHumanReferee);
+      if (!rig.root.visible) continue;
       const off = list[i];
       const ps = this.officialPoses[i];
       rig.root.position.set(off.x, 0, off.z);

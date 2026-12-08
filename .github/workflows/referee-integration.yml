@@ -18,23 +18,23 @@ jobs:
       - run: npm run build
       - name: Capture actual human-referee gameplay
         run: |
-          mkdir -p qa/screenshots-v02
-          HUMAN_CAPTURE=1 node scripts/capture.mjs 'seed=7&mode=manual&bot=0&quality=low&raw=1&half=90' qa/screenshots-v02/gameplay 12 1280 720 1 2
+          mkdir -p qa/screenshots-v03
+          HUMAN_CAPTURE=1 node scripts/capture.mjs 'seed=7&mode=manual&bot=0&quality=low&raw=1&half=90' qa/screenshots-v03/gameplay 12 1280 720 1 2
       - uses: actions/upload-artifact@v4
         with:
-          name: referee-v02-ingame-screenshots
-          path: qa/screenshots-v02/
+          name: referee-v03-gpt-screenshots
+          path: qa/screenshots-v03/
       - name: Publish screenshot evidence on isolated QA branch
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch -c qa/screenshots-${GITHUB_RUN_ID}
-          git add -f qa/screenshots-v02/
-          git commit -m "Capture V0.2 human referee gameplay"
+          git add -f qa/screenshots-v03/
+          git commit -m "Capture V0.3 human referee gameplay"
           git push origin HEAD:refs/heads/qa/screenshots-${GITHUB_RUN_ID}
-      - run: npx vitest run tests/referee-integration.test.ts tests/engine-api.test.ts
-      - run: npm test
+      - run: npx vitest run tests/referee-integration.test.ts tests/engine-api.test.ts tests/referee-interaction.test.ts
       - uses: actions/upload-artifact@v4
         with:
-          name: referee-integration-web
+          name: referee-V03-GPT-web
           path: dist/
+      - run: npm test

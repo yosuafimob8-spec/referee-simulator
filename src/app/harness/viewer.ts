@@ -109,7 +109,7 @@ async function main(): Promise<void> {
   engine.on('incident', (i) => {
     qa.incidents++;
     if (i.type !== 'collision') say(`${i.minute.toFixed(0).padStart(2)}' #${i.id} ${i.type}${describe(i)} [${i.status}]`);
-    if (mode === 'manual') queue.push(i);
+    if (mode === 'manual' && bot) queue.push(i);
   });
   engine.on('incidentResolved', (i) => say(`    #${i.id} → ${i.status}`));
   engine.on('goalAwarded', (g) => say(`GOAL ${m.teamName(g.team)} ${g.score[0]}-${g.score[1]}`));
@@ -129,7 +129,7 @@ async function main(): Promise<void> {
     last = now;
     try {
       referee?.beforeStep();
-      const alpha = referee?.reviewing ? 0 : engine.update(dt * speed);
+      const alpha = referee?.paused ? 1 : engine.update(dt * speed);
       if (mode === 'manual' && bot) botReferee(engine, queue);
       const reviewFrame = referee?.reviewFrame(dt);
       const prev = reviewFrame ?? engine.prevFrame;
@@ -138,7 +138,7 @@ async function main(): Promise<void> {
       view.hideOfficialsForReview = !!reviewFrame;
       view.interpolate(prev, next, blend);
       celebrate = m.phase === 'goal' ? celebrate + dt : 0;
-      cam.update(dt, {
+      if (!referee) cam.update(dt, {
         ball: view.ballPos,
         ballVel: view.ballVel,
         focus: null,
@@ -146,7 +146,7 @@ async function main(): Promise<void> {
         subject: m.lastScorer !== null && m.phase === 'goal' ? view.playerPos[m.lastScorer] : null,
         players: view.playerPos,
       });
-      if (referee && !reviewFrame) referee.updateCamera(dt);
+      if (referee) { if (referee.reviewing) referee.updateReviewCamera(); else referee.updateCamera(dt); }
       view.render(prev, next, blend, dt, { humanId: null, passTarget: null, penAim: null, time: now / 1000, showIndicator: false }, cam.camera, m.phase === 'goal' ? 0.8 : 0.1, 0);
       if (q.get('raw') === '1') renderer.renderer.render(renderer.scene, cam.camera);
       else renderer.render(cam.camera);

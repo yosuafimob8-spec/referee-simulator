@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: EPL-2.0 */
+.ref-v3{position:fixed;inset:0;z-index:8;color:#f6f8fb;font:600 12px system-ui,sans-serif;pointer-events:none;user-select:none;--safe: max(10px,env(safe-area-inset-bottom))}
+.ref-v3 [hidden]{display:none!important}
+.ref-v3 button{pointer-events:auto;touch-action:manipulation;color:inherit;background:#101d2cc9;border:1px solid #b3c4d68a;border-radius:999px;padding:9px 13px;font:inherit;min-height:40px;cursor:pointer}
+.ref-v3 button:disabled{opacity:.35;cursor:default}
+.ref-v3 .score{position:absolute;top:8px;left:50%;transform:translateX(-50%);padding:7px 14px;border-radius:5px;background:#0c1525df;white-space:nowrap;font-size:14px;font-variant-numeric:tabular-nums}
+.ref-v3 .hint,.ref-v3 .notice{position:absolute;left:50%;transform:translateX(-50%);top:43px;padding:4px 10px;background:#111d2ab8;border-radius:6px;text-align:center;white-space:nowrap}
+.ref-v3 .notice{top:67px;max-width:76vw;white-space:normal}
+.ref-v3 .meter{position:absolute;left:12px;top:12px;background:#0b1b2bc0;padding:6px 10px;border-radius:5px;border-left:3px solid #8deac2}
+.ref-v3 .build{position:absolute;right:12px;top:9px;color:#fff;text-shadow:0 1px 3px #000}
+.ref-v3 .camera{position:absolute;right:12px;top:30px;min-height:34px}
+.ref-v3 .look{position:absolute;inset:0 0 0 32%;pointer-events:auto;touch-action:none}
+.ref-v3 .cross{position:absolute;left:50%;top:50%;width:13px;height:13px;transform:translate(-50%,-50%);border:1px solid #fff;border-radius:50%;box-shadow:0 0 2px #000}
+.ref-v3 .cross.locked{border:2px solid #f9d46a}
+.ref-v3 .target{position:absolute;left:50%;top:calc(50% + 15px);transform:translateX(-50%);text-shadow:0 1px 3px #000;font-size:11px}
+.ref-v3 .ballmark{position:absolute;transform:translate(-50%,-50%);background:#101d2cb0;padding:5px;border-radius:7px}
+.ref-v3 .joy{position:absolute;left:18px;bottom:var(--safe);width:clamp(78px,23vh,124px);aspect-ratio:1;border:1px solid #fff9;border-radius:50%;background:#10203355;display:grid;place-items:center;pointer-events:auto;touch-action:none}
+.ref-v3 .knob{width:38%;aspect-ratio:1;border-radius:50%;background:#e7f0f4a0;pointer-events:none}
+.ref-v3 .sprint{position:absolute;left:calc(30px + clamp(78px,23vh,124px));bottom:var(--safe);width:65px;height:65px;touch-action:none;background:#152a3f9e;font-size:10px}
+.ref-v3 .dock{position:absolute;right:14px;bottom:var(--safe);display:flex;align-items:flex-end;gap:8px}
+.ref-v3 .whistle{width:76px;height:76px;background:#1b4968da;border:2px solid #c7e8ff;font-size:12px}
+.ref-v3 .secondary{min-height:44px;background:#152a3fb5}
+.ref-v3 .wheel{position:absolute;left:50%;top:50%;width:min(340px,86vh,78vw);aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle,#101b2ae8 0 30%,#111e2add 30% 69%,transparent 70%);border:1px solid #d1e4f47a;pointer-events:auto;touch-action:none}
+.ref-v3 .wheelcore{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:36%;text-align:center;display:grid;gap:6px}
+.ref-v3 .wheelcore strong{font-size:11px}.ref-v3 .wheelcore small{font-size:9px;color:#c5d6e3;overflow-wrap:anywhere}
+.ref-v3 .slice{position:absolute;left:calc(50% + var(--x)*34%);top:calc(50% + var(--y)*34%);transform:translate(-50%,-50%);width:29%;height:26%;border-radius:16px;display:grid;place-content:center;gap:2px;padding:3px;background:#182b40ee;text-align:center}
+.ref-v3 .slice span{font-size:21px;line-height:1}.ref-v3 .slice small{font-size:10px;line-height:1.1}.ref-v3 .slice.yellow span{color:#f5cf43}.ref-v3 .slice.red span{color:#fa5555}
+.ref-v3 .replaybar{position:absolute;bottom:var(--safe);left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:5px;background:#0c1929ec;padding:7px;border-radius:8px;pointer-events:auto;max-width:90vw}
+.ref-v3 .report{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:20px;background:#0c1929ef;border-radius:12px;display:grid;gap:14px;pointer-events:auto}
+@media(max-height:440px){.ref-v3 .score{font-size:11px;padding:5px 9px;top:5px}.ref-v3 .hint{top:31px;font-size:10px}.ref-v3 .notice{top:50px;font-size:10px}.ref-v3 .meter{font-size:10px;top:6px}.ref-v3 .whistle{width:64px;height:64px;font-size:10px}.ref-v3 .sprint{height:54px;width:54px}.ref-v3 .secondary{font-size:10px}.ref-v3 .slice small{font-size:9px}.ref-v3 .slice span{font-size:17px}.ref-v3 .replaybar{font-size:10px}.ref-v3 .replaybar button{padding:5px;min-height:32px}}
