@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- Referee Simulator — Football Engine viewer (development / QA harness, not the final game UI). SPDX-License-Identifier: EPL-2.0 -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#05091a" />
+    <title>Referee Simulator — Football Engine V0.1</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #05091a; overflow: hidden; font-family: system-ui, sans-serif; }
+      #stage { position: fixed; inset: 0; }
+      #hud { position: fixed; left: 8px; top: 8px; color: #e8eefc; font: 12px/1.35 ui-monospace, monospace; background: rgba(5, 9, 26, 0.62); padding: 6px 8px; border-radius: 6px; pointer-events: none; white-space: pre; max-width: 60vw; }
+      #log { position: fixed; right: 8px; top: 8px; color: #e8eefc; font: 11px/1.35 ui-monospace, monospace; background: rgba(5, 9, 26, 0.62); padding: 6px 8px; border-radius: 6px; pointer-events: none; white-space: pre; max-width: 38vw; }
+      #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #9fb3d9; font: 14px system-ui; }
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <div id="hud"></div>
+    <div id="log"></div>
+    <div id="loading">Loading Football Engine…</div>
+    <script type="module" src="/src/football/harness/viewer.ts"></script>
+  </body>
+</html>

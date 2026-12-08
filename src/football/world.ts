@@ -76,7 +76,7 @@ const armB = new Vec3();
 /** Chance that a missed standing tackle catches the carrier's leg (plus more from behind). */
 export const TRIP_CHANCE = 0.3;
 /** Closing speed (m/s) above which a body contact from behind/side can knock a player off balance. */
-export const CHARGE_SPEED = 3.6;
+export const CHARGE_SPEED = 4.2;
 /** Arm geometry (m), scaled by nothing: shoulder height/width and the hand in natural / spread / raised poses. */
 export const ARM = { shoulderY: 1.45, shoulderLat: 0.2, natural: [0.24, 0.86, 0.04], spread: [0.8, 1.38, 0.12], up: [0.32, 2.18, 0.05], radius: 0.065 } as const;
 
@@ -1174,7 +1174,7 @@ export class World {
     if (this.extendedContact && closing > CHARGE_SPEED && !exempt(target) && !exempt(charger) && fromBehind > -0.2) {
       // Hard contact: the target loses balance. A shoulder-to-shoulder challenge for the ball at moderate
       // speed is fair (no foul); a charge into the back, or a reckless one, is a push / charge (Law 12.1).
-      const p = clamp((closing - CHARGE_SPEED) / 3 + Math.max(0, fromBehind) * 0.45, 0, 0.95);
+      const p = clamp((closing - CHARGE_SPEED) / 4 + Math.max(0, fromBehind) * 0.3, 0, 0.8);
       if (this.rng.next() < p) {
         down = target.id;
         const hard = closing > CHARGE_SPEED + 2;
@@ -1182,7 +1182,7 @@ export class World {
         target.vel.scale(hard ? 0.35 : 0.6);
         target.noControl = hard ? 0.9 : 0.4;
         if (this.controllerId === target.id) this.controllerId = null;
-        const foul = fromBehind > 0.35 || closing > CHARGE_SPEED + 2.6 || !ballNearby;
+        const foul = fromBehind > 0.5 || closing > CHARGE_SPEED + 3 || !ballNearby;
         if (foul)
           this.events.emit('foul', {
             offenderId: charger.id,
@@ -1295,6 +1295,8 @@ export class World {
         const hd = this.armPoint(p, side, armB);
         const dist = segDist3(ball.pos, sh.x, sh.y, sh.z, hd.x, hd.y, hd.z);
         if (dist > BALL.radius + ARM.radius) continue;
+        if (this.time - p.handTouchTime < 0.35) continue; // same contact, still overlapping
+        p.handTouchTime = this.time;
         // Contact: push the ball out of the arm and reflect its velocity (arms are soft-ish).
         const rvx = ball.vel.x - p.vel.x,
           rvz = ball.vel.z - p.vel.z;

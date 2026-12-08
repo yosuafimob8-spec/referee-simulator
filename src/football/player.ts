@@ -161,6 +161,8 @@ export class Player {
   armHabit = 0.5;
   /** Seconds left of a blocking stance chosen by the AI (arms out to make the body bigger). */
   blockStance = 0;
+  /** Simulation time of the last ball–arm contact (one contact is one incident). */
+  handTouchTime = -10;
 
   constructor(
     readonly id: number,

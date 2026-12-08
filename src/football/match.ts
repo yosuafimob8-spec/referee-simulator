@@ -540,7 +540,7 @@ export class Match {
     w.on('collision', (e) => {
       if (this.phase !== 'playing') return;
       // Only contacts worth a referee's look: hard ones, or ones that put a player down.
-      if (e.impulse < 2.6 && e.down === null) return;
+      if (e.impulse < 3.5 && e.down === null) return;
       const inc: CollisionEvent = {
         ...this.incidentBase(e.x, e.z),
         type: 'collision',

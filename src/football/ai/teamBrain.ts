@@ -5,6 +5,9 @@
  * under the terms of the Eclipse Public License 2.0,
  * which is available at https://www.eclipse.org/legal/epl-2.0/.
  *
+ * Modified 2026 for Referee Simulator: forwards misjudge the offside line (seeded, per player); back
+ * lines hold and step up instead of tracking every forward (offside traps).
+ *
  * SPDX-License-Identifier: EPL-2.0
  */
 
@@ -40,7 +43,17 @@ interface Memory {
   /** Seconds the current carrier has spent holding / recycling without progress (builds impatience). */
   patience: number;
   keeper: KeeperMemory;
+  /** Referee Simulator: this player's current misjudgement of the offside line (m, + = too far forward). */
+  lineErr: number;
+  lineErrTimer: number;
 }
+
+/**
+ * How far forwards misread the offside line (m): mean (eagerness) and spread per difficulty level. Real
+ * forwards gamble on the line and are sometimes caught a few centimetres to a metre or two off; without
+ * this the AI held a perfect line and never produced an offside for the referee to judge.
+ */
+export const LINE_MISREAD = { mean: 0.85, sd: 1.0, min: -1.2, max: 2.8 } as const;
 
 /** A candidate action with its utility and the factors behind it (for the dev overlay / audit). */
 type Option = { utility: number; label: string; kick?: KickRequest; dribble?: { x: number; z: number }; hold?: boolean; why?: string };
@@ -119,6 +132,8 @@ export class TeamBrain {
         holdTimer: 0,
         patience: 0,
         keeper: newKeeperMemory(),
+        lineErr: 0,
+        lineErrTimer: 0,
       };
     }
     return m;
@@ -159,6 +174,21 @@ export class TeamBrain {
       m.tackleCooldown = Math.max(0, m.tackleCooldown - dt);
       m.runTimer = Math.max(0, m.runTimer - dt);
       m.supportTimer -= dt;
+      if (world.extendedContact && p.role !== 'GK' && p.role !== 'DEF') {
+        m.lineErrTimer -= dt;
+        if (m.lineErrTimer <= 0) {
+          m.lineErrTimer = 1.5 + world.rng.next() * 2;
+          m.lineErr = clamp(LINE_MISREAD.mean + world.rng.gaussian() * LINE_MISREAD.sd, LINE_MISREAD.min, LINE_MISREAD.max);
+        }
+      }
+    }
+
+    this.squeeze = Math.max(0, this.squeeze - dt);
+    const lk = world.lastKick;
+    if (world.extendedContact && lk && lk.team !== team && lk.time !== this.lastKickSeen && world.time - lk.time < 0.1) {
+      this.lastKickSeen = lk.time;
+      const oppDir = world.attackDir(lk.team);
+      if (ball.vel.x * oppDir < -2 && (lk.kind === 'pass' || lk.kind === 'lob')) this.squeeze = 1.6;
     }
 
     // Set pieces and idle phases.
@@ -328,6 +358,24 @@ export class TeamBrain {
     }
   }
 
+  /** Referee Simulator: seconds left of a back-line step-up (after the opponents play the ball backwards). */
+  private squeeze = 0;
+  private lastKickSeen = -1;
+
+  /**
+   * The depth (own attack frame, metres from halfway, negative = own half) a back four holds instead of
+   * dropping with every forward. Real defences hold a line and step up together, which is what puts
+   * forwards in offside positions; Open Clutch XI's markers tracked every forward goal-side instead.
+   */
+  private holdLineDepth(world: World): number {
+    const dir = world.attackDir(this.team);
+    const L2 = world.pitch.length / 2;
+    const ballDepth = world.ball.pos.x * dir;
+    let depth = clamp(ballDepth - 24, -L2 + 17, -6);
+    if (this.squeeze > 0) depth += 4.5;
+    return depth;
+  }
+
   private ownGoal(world: World): { x: number; z: number } {
     return { x: (-world.attackDir(this.team) * world.pitch.length) / 2, z: 0 };
   }
@@ -414,6 +462,13 @@ export class TeamBrain {
     const bd = hyp(bx, bz) || 1;
     let tx = o.pos.x + (dx / d) * md + (bx / bd) * 0.7;
     let tz = o.pos.z + (dz / d) * md + (bz / bd) * 0.7;
+    if (world.extendedContact && p.role === 'DEF') {
+      // Hold the line rather than follow a forward beyond it (unless the ball is already played in behind).
+      const dir = world.attackDir(this.team);
+      const line = this.holdLineDepth(world);
+      const ballBehind = ball.pos.x * dir < line + 2 && ball.vel.x * dir < -3;
+      if (!ballBehind && tx * dir < line) tx = line * dir;
+    }
     // Blend with zonal shape when the opponent is far from our area of responsibility.
     const far = hyp(tx - home.x, tz - home.z);
     if (far > 14) {
@@ -458,7 +513,17 @@ export class TeamBrain {
     // line (onside), so the carrier always has a forward option before the box spots above take over.
     if (carrier && carrier.team === this.team && carrier.id !== p.id && p.role === 'FWD' && world.players.length >= 16 && m.runTimer <= 0) {
       const progress = (carrier.pos.x * dir) / L2;
-      if (progress > 0.1 && progress < 0.5) {
+      if (progress > -0.15 && progress < 0.5) {
+        // Referee Simulator: from the shoulder, forwards sometimes go in behind. The run is timed off the
+        // carrier facing forward — but a run started a moment too early is the classic offside.
+        const facingFwd = Math.cos(carrier.facing) * dir > 0.3;
+        if (world.extendedContact && facingFwd && world.rng.next() < this.profile.runs * 0.45 * dt) {
+          const lineX = lastDefenderX(world, this.team);
+          m.runTimer = 2.2;
+          m.runX = clamp(lineX + dir * 9, -L2 + 4, L2 - 4);
+          m.runZ = clamp(p.pos.z + world.rng.range(-3, 3), -world.pitch.width / 2 + 3, world.pitch.width / 2 - 3);
+          return;
+        }
         const target = this.channelTarget(p, world);
         moveTo(cmd, p, target.x, target.z, 1, ball.pos.x, ball.pos.z, 0.8);
         return;
@@ -577,7 +642,7 @@ export class TeamBrain {
         bestZ = mid;
       }
     }
-    this.channelTmp.x = (line - 1) * dir;
+    this.channelTmp.x = (line - 1 + this.memory(p).lineErr) * dir;
     this.channelTmp.z = clamp(bestZ, -edge, edge);
     return this.channelTmp;
   }
@@ -629,7 +694,7 @@ export class TeamBrain {
         t.z = side * 5;
     }
     // Stay onside: no further forward than the deepest outfield defender (with a small margin).
-    const line = lastDefenderX(world, this.team) * dir - 0.6;
+    const line = lastDefenderX(world, this.team) * dir - 0.6 + this.memory(p).lineErr;
     if (t.x * dir > line) t.x = line * dir;
     return t;
   }
@@ -769,7 +834,9 @@ export class TeamBrain {
         const rx = clamp(t.pos.x + (t.vel.x / (t.speed || 1)) * lead, -L2 + 1.5, L2 - 1.5);
         const rz = clamp(t.pos.z + (t.vel.z / (t.speed || 1)) * lead, -W2 + 1.5, W2 - 1.5);
         const ev2 = evaluatePass(world, p, t, rx, rz, prof.reaction * 0.8);
-        const u2 = ev2.success * ev2.success * (0.42 + (ev2.value - here) * 3.4) - (1 - ev2.success) * lossCost + noise();
+        let u2 = ev2.success * ev2.success * (0.42 + (ev2.value - here) * 3.4) - (1 - ev2.success) * lossCost + noise();
+        // Referee Simulator: carriers look for the runner (passers can't judge offside exactly either).
+        if (world.extendedContact && this.memory(t).runTimer > 0) u2 += 0.35 + 0.2 * ev2.success;
         options.push({
           label: 'through',
           utility: u2,
