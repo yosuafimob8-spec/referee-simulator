@@ -135,14 +135,14 @@ yang sama (Node dan Chrome berbeda pada angka transendental).
 | `qa/video/08-gameplay-45s.mp4` | 45 detik pertandingan sebenarnya (kamera broadcast) |
 | `qa/video/01-holding.mp4`, `09-holding-close.mp4` | menarik jersey / holding |
 | `qa/video/02-dive.mp4` | diving |
-| `qa/video/03-confrontation.mp4` | keributan setelah pelanggaran |
 | `qa/video/04-offside.mp4` | pelari di belakang garis, offside 1,83 m, bek meminta offside |
 | `qa/video/05-handball.mp4` | bola mengenai lengan |
 | `qa/video/06-injury.mp4` | pemain cedera tetap terbaring |
 | `qa/video/07-wrong-call-protest.mp4` | mode manual, wasit membiarkan pelanggaran → protes |
-| `qa/video/10-slide-or-tackle.mp4` | tekel |
 
-File yang tidak ada berarti insiden itu tidak terjadi pada seed yang dicoba (lihat `qa/video/*.json`).
+**Keributan belum terekam**: tidak terjadi di 17 seed yang dicoba di browser (frekuensinya 0,06 per laga).
+Klip `02`, `05`, `06`, `09` memakai kamera QA yang lebih dekat (`close=0.45`, hanya untuk rekaman; kamera game milik GPT).
+Di `04-offside` bek terlihat mengangkat tangan meminta offside setelah peluit.
 
 ## 5. Performa browser
 

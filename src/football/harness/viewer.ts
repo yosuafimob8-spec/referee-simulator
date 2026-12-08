@@ -39,6 +39,7 @@ const badRef = q.get('badref') === '1';
 const showHud = q.get('hud') !== '0';
 const bench = q.get('bench') === '1';
 const closeCam = Math.min(0.7, Math.max(0, num('close', 0)));
+const closeCopy = new THREE.PerspectiveCamera();
 
 interface QAStats {
   ready: boolean;
@@ -169,16 +170,20 @@ async function main(): Promise<void> {
         subject: m.lastScorer !== null && m.phase === 'goal' ? view.playerPos[m.lastScorer] : null,
         players: view.playerPos,
       });
+      // QA recordings only (?close=0.4): render from a copy pulled towards the aim point (gestures readable);
+      // the camera rig itself is untouched, so its smoothing is unaffected.
+      let viewCam: THREE.PerspectiveCamera = cam.camera;
       if (closeCam > 0) {
-        // QA recordings only: pull the camera in towards what it looks at (players' gestures readable).
-        const a = (cam as unknown as { aim: THREE.Vector3 }).aim;
-        if (a) cam.camera.position.lerp(a, closeCam);
+        closeCopy.copy(cam.camera);
+        closeCopy.position.lerp(cam.aim, closeCam);
+        closeCopy.lookAt(cam.aim);
+        viewCam = closeCopy;
       }
       const t2 = performance.now();
-      view.render(engine.prevFrame, engine.frame, alpha, dt, { humanId: null, passTarget: null, penAim: null, time: now / 1000, showIndicator: false }, cam.camera, m.phase === 'goal' ? 0.8 : 0.1, 0);
+      view.render(engine.prevFrame, engine.frame, alpha, dt, { humanId: null, passTarget: null, penAim: null, time: now / 1000, showIndicator: false }, viewCam, m.phase === 'goal' ? 0.8 : 0.1, 0);
       const t3 = performance.now();
-      if (q.get('raw') === '1') renderer.renderer.render(renderer.scene, cam.camera);
-      else renderer.render(cam.camera);
+      if (q.get('raw') === '1') renderer.renderer.render(renderer.scene, viewCam);
+      else renderer.render(viewCam);
       if (bench) {
         qa.simMs.push(t1 - t0);
         qa.viewMs.push(t3 - t1 - (t2 - t2));
