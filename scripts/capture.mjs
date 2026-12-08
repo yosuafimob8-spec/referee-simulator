@@ -34,8 +34,10 @@ for (let i = 0; i < n; i++) {
 const qa = (await page.evaluate(() => window.__engineQA)) ?? { frameMs: [], heapMB: [], errors: [] };
 const ft = qa.frameMs.slice(30).sort((a, b) => a - b);
 const pct = (p) => ft.length ? ft[Math.min(ft.length - 1, Math.floor(ft.length * p))] : 0;
-const summary = { query, frames: qa.frames, fpsAvg: ft.length ? 1000 / (ft.reduce((a, b) => a + b, 0) / ft.length) : 0, p50ms: pct(0.5), p95ms: pct(0.95), p99ms: pct(0.99),
-  heapFirstMB: qa.heapMB[0], heapLastMB: qa.heapMB[qa.heapMB.length - 1], heapMaxMB: Math.max(...qa.heapMB, 0), draws: qa.drawCalls, tris: qa.triangles, score: qa.score, cam: qa.cam, minute: qa.minute, phase: qa.phase, incidents: qa.incidents, errors: qa.errors, logs: logs.filter((l) => !l.startsWith('log:')).slice(0, 20) };
+const med = (a) => { const b = (a ?? []).slice(30).sort((x, y) => x - y); return b.length ? +b[Math.floor(b.length / 2)].toFixed(2) : 0; };
+const p95 = (a) => { const b = (a ?? []).slice(30).sort((x, y) => x - y); return b.length ? +b[Math.floor(b.length * 0.95)].toFixed(2) : 0; };
+const summary = { simMsMed: med(qa.simMs), simMsP95: p95(qa.simMs), viewMsMed: med(qa.viewMs), viewMsP95: p95(qa.viewMs), renderMsMed: med(qa.renderMs), query, frames: qa.frames, fpsAvg: ft.length ? 1000 / (ft.reduce((a, b) => a + b, 0) / ft.length) : 0, p50ms: pct(0.5), p95ms: pct(0.95), p99ms: pct(0.99),
+  heapFirstMB: qa.heapMB[0], heapLastMB: qa.heapMB[qa.heapMB.length - 1], gpuMem: [qa.gpuMem?.[0], qa.gpuMem?.[qa.gpuMem.length - 1]], heapSeries: qa.heapMB.filter((_, i) => i % 5 === 0).map((v) => +v.toFixed(1)), heapMaxMB: Math.max(...qa.heapMB, 0), draws: qa.drawCalls, tris: qa.triangles, score: qa.score, cam: qa.cam, minute: qa.minute, phase: qa.phase, incidents: qa.incidents, errors: qa.errors, logs: logs.filter((l) => !l.startsWith('log:')).slice(0, 20) };
 writeFileSync(`${out}.json`, JSON.stringify(summary, null, 1));
 console.log(JSON.stringify(summary));
 await browser.close(); server.close();

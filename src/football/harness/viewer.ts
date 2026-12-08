@@ -49,8 +49,12 @@ interface QAStats {
   incidents: number;
   finished: boolean;
   cam: number[];
+  simMs: number[];
+  viewMs: number[];
+  renderMs: number[];
+  gpuMem: Array<[number, number]>;
 }
-const qa: QAStats = { ready: false, frames: 0, frameMs: [], heapMB: [], drawCalls: 0, triangles: 0, phase: '', score: [0, 0], minute: 0, errors: [], incidents: 0, finished: false, cam: [] };
+const qa: QAStats = { ready: false, frames: 0, frameMs: [], heapMB: [], drawCalls: 0, triangles: 0, phase: '', score: [0, 0], minute: 0, errors: [], incidents: 0, finished: false, cam: [], simMs: [], viewMs: [], renderMs: [], gpuMem: [] };
 (window as unknown as { __engineQA: QAStats }).__engineQA = qa;
 window.addEventListener('error', (e) => qa.errors.push(String(e.message)));
 window.addEventListener('unhandledrejection', (e) => qa.errors.push(String((e as PromiseRejectionEvent).reason)));
@@ -124,7 +128,11 @@ async function main(): Promise<void> {
     const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
     last = now;
     try {
+      renderer.renderer.info.autoReset = false;
+      renderer.renderer.info.reset();
+      const t0 = performance.now();
       const alpha = engine.update(dt * speed);
+      const t1 = performance.now();
       if (mode === 'manual' && bot) botReferee(engine, queue);
       view.interpolate(engine.prevFrame, engine.frame, alpha);
       celebrate = m.phase === 'goal' ? celebrate + dt : 0;
@@ -136,9 +144,16 @@ async function main(): Promise<void> {
         subject: m.lastScorer !== null && m.phase === 'goal' ? view.playerPos[m.lastScorer] : null,
         players: view.playerPos,
       });
+      const t2 = performance.now();
       view.render(engine.prevFrame, engine.frame, alpha, dt, { humanId: null, passTarget: null, penAim: null, time: now / 1000, showIndicator: false }, cam.camera, m.phase === 'goal' ? 0.8 : 0.1, 0);
+      const t3 = performance.now();
       if (q.get('raw') === '1') renderer.renderer.render(renderer.scene, cam.camera);
       else renderer.render(cam.camera);
+      if (bench) {
+        qa.simMs.push(t1 - t0);
+        qa.viewMs.push(t3 - t1 - (t2 - t2));
+        qa.renderMs.push(performance.now() - t3);
+      }
     } catch (err) {
       qa.errors.push(String((err as Error)?.stack ?? err));
       throw err;
@@ -156,6 +171,7 @@ async function main(): Promise<void> {
       qa.frameMs.push(dt * 1000);
       const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
       if (mem && qa.frames % 60 === 0) qa.heapMB.push(mem.usedJSHeapSize / 1048576);
+      if (qa.frames % 120 === 0) qa.gpuMem.push([renderer.renderer.info.memory.geometries, renderer.renderer.info.memory.textures]);
     }
     const info = renderer.renderer.info.render;
     qa.drawCalls = info.calls;
