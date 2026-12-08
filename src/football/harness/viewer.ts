@@ -68,6 +68,7 @@ async function main(): Promise<void> {
   const m = engine.match;
   const cam = new CameraRig(m.pitch, stage.clientWidth / Math.max(1, stage.clientHeight));
   renderer.applyQuality(quality, cam.camera);
+  if (q.get('cam') === 'dynamic' || q.get('cam') === 'tactical' || q.get('cam') === 'broadcast') cam.mode = q.get('cam') as 'dynamic';
   const [characters, surface] = await Promise.all([
     loadCharacterAssets().catch((e) => {
       console.warn('characters unavailable', e);

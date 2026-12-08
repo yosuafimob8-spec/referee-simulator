@@ -106,6 +106,9 @@ export async function loadCharacterAssets(onProgress?: (f: number) => void): Pro
       console.warn('Optional character asset failed to load; using the reference body instead.', err);
       return null;
     });
+  // Football motion capture (retargeted GameplayFootball clips, public domain). Optional: without it the
+  // footballers fall back to Open Clutch XI's procedural kicks, tackles and headers.
+  const football = optional(loader.loadAsync(base + 'anims_football.glb'));
   const [body, hairGltf, anims, light, dark, bodyF, lightF, darkF] = await Promise.all([
     load(files[0], 0),
     load(files[1], 1),
@@ -137,6 +140,8 @@ export async function loadCharacterAssets(onProgress?: (f: number) => void): Pro
   for (const mesh of hair.values()) mesh.userData.boneNames = mesh.skeleton.bones.map((b) => canonicalBoneName(b.name, bodyBones));
   const clips = new Map<string, THREE.AnimationClip>();
   for (const c of anims.animations) clips.set(c.name, c);
+  const fb = await football;
+  if (fb) for (const c of fb.animations) clips.set(c.name, c);
   const leftFootForward = analyseGait(body, clips);
   const bank = bakeAnimations(body.scene, clips);
   const bodies: CharacterAssets['bodies'] = { m: { type: 'm', gltf: body, skins: { light, dark }, fit: measureBody(body) } };

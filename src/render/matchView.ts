@@ -557,6 +557,9 @@ export class MatchView {
       ps.touchFoot = Bp[o + PF.TouchFoot];
       ps.kickFoot = Bp[o + PF.KickFoot];
       ps.gesture = Bp[o + PF.Gesture];
+      ps.armL = lerp(A[o + PF.ArmL], Bp[o + PF.ArmL], alpha);
+      ps.armR = lerp(A[o + PF.ArmR], Bp[o + PF.ArmR], alpha);
+      ps.armUp = lerp(A[o + PF.ArmUp], Bp[o + PF.ArmUp], alpha);
       ps.reach = reach;
       const tAnim = performance.now();
       if ('frozen' in rig) (rig as { frozen: boolean }).frozen = this.freezeAnimation;
