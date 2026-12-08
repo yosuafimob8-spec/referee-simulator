@@ -35,6 +35,13 @@ if (process.env.HUMAN_CAPTURE === '1') {
   });
   if (!started) throw Error('Human kickoff button unavailable');
   await page.waitForFunction(() => window.__engineQA?.phase === 'playing', {timeout: 90000});
+  const hud = await page.evaluate(() => {
+    const panel = document.querySelector('.ref-game .panel');
+    const menu = document.querySelector('.ref-game .dock .primary:not([hidden])');
+    return {panelHidden: !!panel && getComputedStyle(panel).display === 'none', menuText:menu?.textContent, width:innerWidth,height:innerHeight};
+  });
+  if (!hud.panelHidden) throw Error('HUD panel blocks ordinary gameplay: '+JSON.stringify(hud));
+  console.log('Compact HUD check: '+JSON.stringify(hud));
   await page.keyboard.down('w');
 }
 const n = +shots;
