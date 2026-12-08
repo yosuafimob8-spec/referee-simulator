@@ -14,7 +14,7 @@
 import { AI_PROFILES, BALL, Difficulty, FORMATIONS, GameMode, MatchFormat, PITCHES, PLAYERS_PER_TEAM, Role, TeamId } from './config';
 import { World, WorldEvents } from './world';
 import { Anim, KickRequest, Player, PlayerCommand, emptyCommand } from './player';
-import { TeamBrain } from './ai/teamBrain';
+import { TEAM_STYLES, TeamBrain } from './ai/teamBrain';
 import { Situation } from './ai/situation';
 import { RestartInfo, RestartType, TacticalContext } from './ai/tactics';
 import { InputFrame, chargeToPower, humanCommand, humanSwitchPressed } from './human';
@@ -106,6 +106,8 @@ export interface MatchOptions {
   teamNames?: [string, string];
   /** Rules profile; defaults to Standard for 11v11 and Arcade for 3v3 / 5v5 (see src/sim/rules.ts). */
   rules?: RulesProfileName;
+  /** Playing style names per team (see TEAM_STYLES); default: picked from the seed. */
+  styles?: [string, string];
   /** Formation names per team (see FORMATIONS); default: both teams use the format's standard shape. */
   formations?: [string, string];
   /** Number of halves (`duration` is split between them). Default 1 (Open Clutch XI behaviour). */
@@ -346,6 +348,7 @@ export class Match {
       addedTime: false,
       refereeMode: 'auto',
       formations: ['', ''],
+      styles: ['', ''],
       ...opts,
     };
     this.refereeMode = this.options.refereeMode;
@@ -365,6 +368,13 @@ export class Match {
       new TeamBrain(0, AI_PROFILES[o.aiOnly ? o.difficulty : 'medium'], pick(o.formations?.[0])),
       new TeamBrain(1, AI_PROFILES[o.difficulty], pick(o.formations?.[1])),
     ];
+    if (this.rules.name === 'standard' && o.mode === 'match') {
+      // Referee Simulator: each team gets a playing style from the seed (or the option), so matches differ.
+      const pickStyle = (i: number, name?: string) =>
+        TEAM_STYLES.find((st) => st.name === name) ?? TEAM_STYLES[Math.abs(Math.floor(Math.sin((o.seed ?? 0) * 3.17 + i * 11.3) * 1e4)) % TEAM_STYLES.length];
+      this.brains[0].style = pickStyle(0, o.styles?.[0]);
+      this.brains[1].style = pickStyle(1, o.styles?.[1]);
+    }
     this.createPlayers();
     this.wireEvents();
     if (!o.aiOnly) {

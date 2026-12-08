@@ -16,6 +16,7 @@ export interface SoakResult {
   seed: number;
   mode: RefereeMode;
   formations: [string, string];
+  styles: [string, string];
   score: [number, number];
   halves: number;
   finished: boolean;
@@ -71,6 +72,7 @@ export function runSoak(seed: number, mode: RefereeMode, halfLengthSeconds: numb
     seed,
     mode,
     formations: [m.brains[0].formation.name, m.brains[1].formation.name],
+    styles: [m.brains[0].style.name, m.brains[1].style.name],
     score: [0, 0],
     halves: 0,
     finished: false,
