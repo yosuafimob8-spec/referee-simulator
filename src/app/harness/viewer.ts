@@ -150,6 +150,7 @@ async function main(): Promise<void> {
       view.render(prev, next, blend, dt, { humanId: null, passTarget: null, penAim: null, time: now / 1000, showIndicator: false }, cam.camera, m.phase === 'goal' ? 0.8 : 0.1, 0);
       if (q.get('raw') === '1') renderer.renderer.render(renderer.scene, cam.camera);
       else renderer.render(cam.camera);
+      referee?.drawCard(renderer.renderer,dt);
     } catch (err) {
       qa.errors.push(String((err as Error)?.stack ?? err));
       throw err;

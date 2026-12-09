@@ -39,7 +39,7 @@ if (process.env.HUMAN_CAPTURE === '1') {
     const wheel=document.querySelector('.ref-v3 .wheel');
     return {build:document.querySelector('.ref-v3')?.dataset.build,wheelHidden:!!wheel&&getComputedStyle(wheel).display==='none',selects:document.querySelectorAll('.ref-v3 select').length,width:innerWidth,height:innerHeight};
   });
-  if(hud.build!=='V0.3.1-INTEGRATED'||!hud.wheelHidden||hud.selects!==0)throw Error('HUD failed: '+JSON.stringify(hud));
+  if(hud.build!=='V0.3.2-INTEGRATED'||!hud.wheelHidden||hud.selects!==0)throw Error('HUD failed: '+JSON.stringify(hud));
   console.log('V0.3 integrated HUD check: '+JSON.stringify(hud));
   await page.screenshot({path:out+'-first-person.png'});
   await page.keyboard.press('c');
@@ -62,6 +62,21 @@ if (process.env.HUMAN_CAPTURE === '1') {
   const choice=await page.evaluate(()=>{const b=[...document.querySelectorAll('.ref-v3 .slice')].find(x=>x.getAttribute('aria-label')==='Peluit keliru');if(!b)return false;b.click();return true;});
   if(!choice)throw Error('Wrong-whistle option missing');
   await page.waitForFunction(()=>{const el=document.querySelector('.ref-v3 .wheel');return el&&getComputedStyle(el).display==='none';});
+  // Deliberately issue a caution through the real menu; this is a UI test, not a natural foul.
+  await page.waitForFunction(()=>window.__engineQA?.phase==='playing',{timeout:90000});
+  await page.keyboard.press('Space');
+  await page.waitForFunction(()=>window.__engineQA?.phase==='awaitingDecision');
+  await page.click('.ref-v3 .pickplayer');
+  await page.click('.ref-v3 .playerlist button');
+  await page.click('.ref-v3 .slice[aria-label="Pelanggaran"]');
+  await page.click('.ref-v3 .slice[aria-label="Bebas langsung"]');
+  await page.click('.ref-v3 .slice');
+  await page.click('.ref-v3 .slice[aria-label="Kartu kuning"]');
+  await page.waitForFunction(()=>document.querySelector('.ref-v3')?.dataset.cardView==='visible');
+  await page.waitForFunction(()=>window.__engineQA?.phase!=='awaitingDecision');
+  await new Promise(r=>setTimeout(r,1800));
+  await page.screenshot({path:out+'-card-first-person.png'});
+  await page.waitForFunction(()=>document.querySelector('.ref-v3')?.dataset.cardView==='hidden',{timeout:90000});
   await page.keyboard.down('w');
 }
 const n = +shots;

@@ -7,3 +7,7 @@ Native whistle creates dead-ball incident; menu no longer freezes engine except 
 
 ## V0.3.1 polish
 Neutral reaction captions; manual player selection after whistle with distance-sorted active players, no answer hints; replay based on whistle/dead-ball evidence, not auto-selected offender. Android CI installs platform 35 and build-tools 35 explicitly instead of obsolete tools. APK debug only. Actual device performance, full first-person card-hand model, and model quality remain pending.
+
+
+## V0.3.2
+Original procedural first-person 3D referee arm, hand and card, animated on actual card events. Camera remains first-person; overlay rendered after world pass. Browser QA exercises the caution menu; the card capture is deliberately staged. Correctly ignored legal contacts/minor injuries count as correct. Existing player meshes remain CC0 Quaternius; no PES mesh or license claim. Offside and sliding tackle tuning require Claude's rebalancing; actual Android performance remains unmeasured.
