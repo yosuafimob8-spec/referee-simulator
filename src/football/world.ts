@@ -56,7 +56,8 @@ export interface WorldEvents {
   /** Two opponents' bodies came into contact (emitted once when the contact begins). */
   collision: { a: number; b: number; impulse: number; x: number; z: number; ballNearby: boolean; down: number | null };
   /** Any contact with the ball by a player (dribble touches, kicks, tackles, saves). Used by offside and second-touch rules. */
-  ballTouch: { playerId: number };
+  /** `how`: a deliberate play, a deflection (not deliberate) or a goalkeeper's save — Law 11 treats them differently. */
+  ballTouch: { playerId: number; how?: TouchKind };
   save: { keeperId: number; caught: boolean; speed: number };
   skill: { playerId: number };
 }
@@ -80,7 +81,16 @@ const holdMeta: Array<{ speed0: number; offBall: boolean }> = [];
 const armB = new Vec3();
 
 /** Chance that a missed standing tackle catches the carrier's leg (plus more from behind). */
-export const TRIP_CHANCE = 0.3;
+/** How a player touched the ball (Law 11.2: a deflection or a save by an opponent does not reset offside). */
+export type TouchKind = 'play' | 'deflect' | 'save';
+
+export const TRIP_CHANCE = 0.5;
+/** Referee Simulator: chance that a failed standing tackle from behind on a shielding carrier goes through him. */
+export const CLUMSY_CHANCE = 0.5;
+/** Referee Simulator: rate factor of cynical pulls on a player who has beaten his marker (holding). */
+export const HOLD_RATE = 0.7;
+/** Referee Simulator: chance that a mistimed sliding tackle goes through the carrier (plus up to 0.25 from behind). */
+export const SLIDE_THROUGH_CHANCE = 0.5;
 /** Closing speed (m/s) above which a body contact from behind/side can knock a player off balance. */
 export const CHARGE_SPEED = 4.2;
 /** Arm geometry (m), scaled by nothing: shoulder height/width and the hand in natural / spread / raised poses. */
@@ -531,10 +541,10 @@ export class World {
     return false;
   }
 
-  private markTouch(p: Player): void {
+  private markTouch(p: Player, how: TouchKind = 'play'): void {
     this.lastTouchId = p.id;
     this.lastTouchTeam = p.team;
-    this.events.emit('ballTouch', { playerId: p.id });
+    this.events.emit('ballTouch', { playerId: p.id, how });
   }
 
   // ---------------------------------------------------------------------------
@@ -653,7 +663,7 @@ export class World {
               const vz = ball.vel.x * Math.sin(a) + ball.vel.z * Math.cos(a);
               ball.vel.x = vx * 0.7;
               ball.vel.z = vz * 0.7;
-              this.markTouch(p);
+              this.markTouch(p, 'deflect');
               this.events.emit('deflect', { playerId: p.id, speed: rel });
             }
             continue;
@@ -916,12 +926,12 @@ export class World {
           const shielded = this.isShielded(victim, t);
           const facingDot = Math.cos(victim.facing) * fx + Math.sin(victim.facing) * fz; // +1 = from behind
           const front = Math.max(0, -facingDot);
-          let chance = slide ? 0.55 + 0.35 * e : 0.22 + 0.58 * e + 0.15 * front - Math.min(0.2, victim.speed * 0.022);
+          let chance = slide ? 0.45 + 0.35 * e : 0.22 + 0.58 * e + 0.15 * front - Math.min(0.2, victim.speed * 0.022);
           if (shielded) chance -= 0.32;
           if (victim.evade > 0) chance -= 0.45;
           success = this.rng.next() < clamp(chance, 0.04, 0.95);
           clean = !slide && success && this.rng.next() < 0.35 + 0.35 * front;
-          if (!success && !slide && facingDot > 0.5 && (shielded || e < 0.25) && this.rng.next() < 0.3) {
+          if (!success && !slide && facingDot > 0.5 && (shielded || e < 0.25) && this.rng.next() < CLUMSY_CHANCE) {
             // Clumsy challenge through the back of the player.
             t.tackleHit = true;
             victim.setAnim(Anim.Stumble, 0.5);
@@ -978,6 +988,22 @@ export class World {
               victim.noControl = 0.6;
               if (this.controllerId === victim.id) this.controllerId = null;
               this.events.emit('foul', { offenderId: t.id, victimId: victim.id, x: victim.pos.x, z: victim.pos.z, slide: false, fromBehind: facingDot, tacklerSpeed: t.speed, kind: 'trip' });
+              continue;
+            }
+          }
+          // Referee Simulator: a mistimed slide that gets only a touch on nothing — the ball has gone — goes
+          // through the carrier's standing leg (Law 12.1, at least reckless). Only when his legs are on
+          // the sliding line; from behind it is more likely.
+          if (victim && slide && this.extendedContact) {
+            const legs = pointSegmentDistXZ(victim.pos.x, victim.pos.z, t.pos.x, t.pos.z, t.pos.x + fx * 1.3, t.pos.z + fz * 1.3);
+            const facingDot = Math.cos(victim.facing) * fx + Math.sin(victim.facing) * fz;
+            if (legs.dist < 0.6 && this.rng.next() < SLIDE_THROUGH_CHANCE + 0.25 * Math.max(0, facingDot)) {
+              victim.lastContactTime = t.lastContactTime = this.time;
+              victim.setAnim(Anim.Fallen, 1.3);
+              victim.vel.scale(0.3);
+              victim.noControl = 1.0;
+              if (this.controllerId === victim.id) this.controllerId = null;
+              this.events.emit('foul', { offenderId: t.id, victimId: victim.id, x: victim.pos.x, z: victim.pos.z, slide: true, fromBehind: facingDot, tacklerSpeed: t.speed, kind: 'slideTackle' });
               continue;
             }
           }
@@ -1063,7 +1089,7 @@ export class World {
         this.controllerId = g.id;
         this.possessionTeam = g.team;
         if (g.anim !== Anim.Dive) g.setAnim(Anim.Hold, 0.5);
-        this.markTouch(g);
+        this.markTouch(g, 'save');
         this.events.emit('save', { keeperId: g.id, caught: true, speed });
       } else {
         // Parry: push the ball away from goal and wide.
@@ -1073,7 +1099,7 @@ export class World {
         ball.vel.set(out * pv * 0.7 + (towardsGoal ? 0 : ball.vel.x * 0.2), 1.5 + this.rng.next() * 3, side * pv * 0.8);
         ball.spin.scale(0.2);
         g.noControl = 0.35;
-        this.markTouch(g);
+        this.markTouch(g, 'save');
         this.events.emit('save', { keeperId: g.id, caught: false, speed });
       }
       return;
@@ -1112,7 +1138,7 @@ export class World {
         ball.vel.z += this.rng.gaussian() * 0.5;
         ball.spin.scale(0.3);
         if (rel > 6) {
-          this.markTouch(p);
+          this.markTouch(p, 'deflect');
           this.events.emit('deflect', { playerId: p.id, speed: rel });
         }
       }
@@ -1186,7 +1212,7 @@ export class World {
     if (this.extendedContact && closing > CHARGE_SPEED && !exempt(target) && !exempt(charger) && fromBehind > -0.2) {
       // Hard contact: the target loses balance. A shoulder-to-shoulder challenge for the ball at moderate
       // speed is fair (no foul); a charge into the back, or a reckless one, is a push / charge (Law 12.1).
-      const p = clamp((closing - CHARGE_SPEED) / 8 + Math.max(0, fromBehind) * 0.15, 0, 0.5);
+      const p = clamp((closing - CHARGE_SPEED) / 10 + Math.max(0, fromBehind) * 0.12, 0, 0.4);
       if (this.rng.next() < p) {
         down = target.id;
         const hard = closing > CHARGE_SPEED + 2;
@@ -1326,7 +1352,7 @@ export class World {
         ball.vel.y *= 0.5;
         ball.spin.scale(0.3);
         const fromKick = lk ? hyp(ball.pos.x - lk.fromX, ball.pos.z - lk.fromZ) : 99;
-        this.markTouch(p);
+        this.markTouch(p, 'deflect');
         this.events.emit('handTouch', {
           playerId: p.id,
           arm: side > 0 ? 'left' : 'right',
@@ -1401,7 +1427,7 @@ export class World {
         const beaten = (goalX - d.pos.x) * (v.pos.x - d.pos.x) > 0 && towardsGoal && v.speed > d.speed * 0.9 && v.speed > 3;
         const onBall = this.controllerId === v.id || hyp(ball.pos.x - v.pos.x, ball.pos.z - v.pos.z) < 3;
         let rate = 0;
-        if (beaten && onBall) rate = (0.6 + 1.4 * d.aggression) * (inBox ? 0.25 : 1); // cynical pull on a break (rarer in the box)
+        if (beaten && onBall) rate = (0.6 + 1.4 * d.aggression) * (inBox ? 0.25 : 1) * HOLD_RATE; // cynical pull on a break (rarer in the box)
         else if (offBall) rate = 0.1 + 0.35 * d.aggression; // grappling at a cross
         if (rate <= 0 || this.rng.next() > rate * dt) continue;
         d.holdingId = v.id;

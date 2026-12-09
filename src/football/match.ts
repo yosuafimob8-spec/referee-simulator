@@ -12,7 +12,7 @@
  */
 
 import { AI_PROFILES, BALL, Difficulty, FORMATIONS, GameMode, MatchFormat, PITCHES, PLAYERS_PER_TEAM, Role, TeamId } from './config';
-import { World, WorldEvents } from './world';
+import { TouchKind, World, WorldEvents } from './world';
 import { Anim, KickRequest, Player, PlayerCommand, emptyCommand } from './player';
 import { TEAM_STYLES, TeamBrain } from './ai/teamBrain';
 import { Situation } from './ai/situation';
@@ -222,6 +222,11 @@ export interface MatchEvents extends WorldEvents {
 export const INCIDENT_WINDOW = 8;
 /** Distance (m) to a low ball at which an offside-positioned player is challenging for it (Law 11.2). */
 export const OFFSIDE_CHALLENGE_DIST = 1.4;
+/**
+ * Distance (m) within which the intended receiver, running at a contested ball, is "clearly attempting to
+ * play a ball which is close" and so impacts the opponent about to play it (Law 11.2).
+ */
+export const OFFSIDE_ATTEMPT_DIST = 3.0;
 /** Seconds of play kept around an incident for review (before, after). */
 export const INCIDENT_REPLAY = { before: 4, after: 2 } as const;
 /** Injured players: when they went down, whether it is serious, treatment time received. */
@@ -569,7 +574,7 @@ export class Match {
         this.penKeeperReact();
       }
     });
-    w.on('ballTouch', (e) => this.onBallTouch(e.playerId));
+    w.on('ballTouch', (e) => this.onBallTouch(e.playerId, e.how));
     w.on('handTouch', (e) => this.onHandTouch(e));
     w.on('holding', (e) => this.onHolding(e));
     w.on('dive', (e) => this.onDive(e));
@@ -684,7 +689,7 @@ export class Match {
   }
 
   /** Every ball contact during live play: second-touch and offside offences (Laws 13–17, 11). */
-  private onBallTouch(id: number): void {
+  private onBallTouch(id: number, how: TouchKind = 'play'): void {
     if (this.phase !== 'playing') return;
     const w = this.world;
     const p = w.players[id];
@@ -698,7 +703,8 @@ export class Match {
     if (this.lastRestart && this.lastRestart.takerId !== id) this.lastRestart = null;
     if (!this.rules.offside) return;
     // Offence: a player who was in an offside position when a team-mate last played the ball becomes
-    // involved by playing it. A touch by an opponent resets everything (Law 11.2, simplified: any touch).
+    // involved by playing it. A deliberate play by an opponent resets everything; a deflection or a save
+    // by an opponent does not (Law 11.2: the rebound off the keeper or a defender is still offside).
     if (this.offsideTeam === p.team && this.offsideCandidates.has(id)) {
       const inc = this.offsideIncident(p);
       this.offsideCount[p.team]++;
@@ -713,6 +719,7 @@ export class Match {
       this.afterDecision(inc, 'penalised');
       return;
     }
+    if (how !== 'play' && this.offsideTeam !== null && p.team !== this.offsideTeam && this.offsideCandidates.size) return;
     this.snapshotOffside(p);
   }
 
@@ -1027,6 +1034,9 @@ export class Match {
       cmd.kick = { ...cmd.kick, kind: 'lob', power: Math.min(cmd.kick.power, 0.7), height: undefined, curl: 0 };
     }
     this.enforceRestartDistances(r);
+    // The ball is dead and stationary on its spot until the restart is taken (Laws 8, 13–17). Players
+    // crowding round (protests, a confrontation) could knock it off the spot, out of the taker's reach.
+    if (r.type !== 'throwIn' && w.ball.heldBy === null && hyp(w.ball.pos.x - r.x, w.ball.pos.z - r.z) > 0.05) w.ball.reset(r.x, r.z);
     for (const id of this.wallIds) {
       const c = this.commands[id];
       c.move.set(0, 0);
@@ -1993,7 +2003,19 @@ export class Match {
     for (const id of this.offsideCandidates) {
       const p = w.players[id];
       if (p.team !== this.offsideTeam || p.sentOff) continue;
-      if (hyp(b.pos.x - p.pos.x, b.pos.z - p.pos.z) > OFFSIDE_CHALLENGE_DIST) continue;
+      const dx = b.pos.x - p.pos.x,
+        dz = b.pos.z - p.pos.z;
+      const d = hyp(dx, dz);
+      if (d > OFFSIDE_CHALLENGE_DIST) {
+        // Law 11.2: also "clearly attempting to play a ball which is close when this action impacts on an
+        // opponent" — the player the pass was meant for, running at it, with an opponent about to play it.
+        const meant = w.lastKick?.receiver === p.id && w.lastKick.team === p.team;
+        const towards = (p.vel.x * dx + p.vel.z * dz) / Math.max(d, 1e-6) > 1.5;
+        if (!meant || !towards || d > OFFSIDE_ATTEMPT_DIST) continue;
+        let contested = false;
+        for (const o of w.players) if (o.team !== p.team && !o.sentOff && hyp(b.pos.x - o.pos.x, b.pos.z - o.pos.z) < OFFSIDE_ATTEMPT_DIST) contested = true;
+        if (!contested) continue;
+      }
       // Someone else (an opponent, typically) must be contesting it, or it is simply his ball: either way involved.
       const inc = this.offsideIncident(p, 'challenged');
       this.offsideCount[p.team]++;

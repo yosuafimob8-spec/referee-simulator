@@ -260,6 +260,28 @@ describe('offside (Law 11)', () => {
     expect(m.restart).toMatchObject({ type: 'freeKick', team: 1, indirect: true });
   });
 
+  it('a rebound off the keeper or a deflection off a defender is still offside; a deliberate play by a defender resets it (Law 11.2)', () => {
+    for (const [how, offside] of [['save', true], ['deflect', true], ['play', false]] as const) {
+      const m = match({ format: '11v11', aiOnly: true });
+      const w = m.world;
+      run(m, 0.3);
+      w.events.emit('kick', { playerId: m.restart!.takerId, kind: 'pass', power: 0.3, speed: 5, onTarget: false });
+      const dir = w.attackDir(0);
+      const shooter = w.players.find((p) => p.team === 0 && p.role === 'MID')!;
+      const runner = w.players.find((p) => p.team === 0 && p.role === 'FWD')!;
+      const keeper = w.players.find((p) => p.team === 1 && p.isGK)!;
+      for (const p of w.players) if (p.team === 1 && !p.isGK) p.place(dir * 20, p.pos.z, 0);
+      shooter.place(dir * 18, 0, 0);
+      runner.place(dir * 40, 3, 0);
+      w.ball.reset(dir * 18.5, 0);
+      w.events.emit('ballTouch', { playerId: shooter.id });
+      expect(m.offsideCandidates.has(runner.id)).toBe(true);
+      w.events.emit('ballTouch', { playerId: keeper.id, how });
+      w.events.emit('ballTouch', { playerId: runner.id });
+      expect(m.phase, how).toBe(offside ? 'stoppage' : 'playing');
+    }
+  });
+
   it('no offside directly from a throw-in, and none at all under Arcade rules', () => {
     const m = match({ format: '5v5', aiOnly: true });
     const w = m.world;

@@ -85,10 +85,16 @@ export const TEAM_STYLES: TeamStyle[] = [
 export const DIRECTNESS = 1.6;
 /** Extra appeal of a pass to a forward who is (unknowingly) in an offside position. */
 export const OFFSIDE_MISREAD = 0.3;
+/** Referee Simulator: how often (per second) the back line steps up while the opposing carrier is turned or closed down. */
+export const STEP_UP_RATE = 1.2;
+/** Referee Simulator: base appeal of the ball over the top for a forward on the last defender's shoulder. */
+export const OVER_THE_TOP = 0.5;
+/** Referee Simulator: rate factor of runs in behind from the last defender's shoulder. */
+export const SHOULDER_RUNS = 0.9;
 /** Marking distance multiplier in 11v11. */
 export const MARK_LOOSENESS = 1.8;
 
-export const LINE_MISREAD = { mean: 1.0, sd: 1.0, min: -1.2, max: 3 } as const;
+export const LINE_MISREAD = { mean: 1.4, sd: 1.0, min: -1.2, max: 3 } as const;
 
 /** A candidate action with its utility and the factors behind it (for the dev overlay / audit). */
 type Option = { utility: number; label: string; kick?: KickRequest; dribble?: { x: number; z: number }; hold?: boolean; why?: string };
@@ -228,6 +234,16 @@ export class TeamBrain {
       const oppDir = world.attackDir(lk.team);
       if (ball.vel.x * oppDir < -2 && (lk.kind === 'pass' || lk.kind === 'lob')) this.squeeze = 1.6;
     }
+    // Referee Simulator: the back line also steps up when the opposing carrier can't play forward at once —
+    // turned towards his own goal, or closed down — as real defences do ("step when the ball is covered").
+    // Forwards who don't come back with it are left in offside positions.
+    const opp = world.controller;
+    if (world.extendedContact && opp && opp.team !== team && this.squeeze <= 0 && world.players.length >= 16) {
+      const oppDir = world.attackDir(opp.team);
+      const turned = Math.cos(opp.facing) * oppDir < -0.3;
+      const covered = nearestOpponent(world, opp.team, opp.pos.x, opp.pos.z).dist < 1.8;
+      if ((turned || covered) && opp.pos.x * oppDir > -10 && world.rng.next() < dt * STEP_UP_RATE) this.squeeze = 1.2;
+    }
 
     // Set pieces and idle phases.
     if (ctx.phase !== 'play') {
@@ -272,7 +288,9 @@ export class TeamBrain {
       const lk = world.lastKick;
       if (lk && lk.team === team && lk.receiver !== null && lk.receiver !== ctx.humanId) {
         const recv = world.players[lk.receiver];
-        if (recv && !recv.isGK && recv.team === team && world.time - lk.time < 3) chaser = recv;
+        // (Long balls fly for up to three seconds: the receiver keeps chasing until they land and roll.)
+        const keep = world.extendedContact && (lk.kind === 'lob' || lk.kind === 'through') ? 4.5 : 3;
+        if (recv && !recv.isGK && recv.team === team && world.time - lk.time < keep) chaser = recv;
       }
     }
 
@@ -484,7 +502,7 @@ export class TeamBrain {
         // more readily from aggressive defenders — clean ones win the ball, mistimed ones are reckless fouls.
         const side = Math.abs(Math.cos(carrier.facing) * Math.cos(p.facing) + Math.sin(carrier.facing) * Math.sin(p.facing)) < 0.5;
         const slide = world.extendedContact
-          ? !inOwnBox && (behind || side) && carrier.speed > 4 && world.rng.chance(0.15 + 0.4 * p.aggression)
+          ? !inOwnBox && (behind || side) && carrier.speed > 3.5 && world.rng.chance(0.2 + 0.45 * p.aggression)
           : !inOwnBox && behind && carrier.speed > 5.5 && exposure > 0.5 && world.rng.chance(0.3 * this.profile.tackle);
         cmd.tackle = slide ? 'slide' : 'stand';
         m.tackleCooldown = 1.3 - this.profile.tackle * 0.5;
@@ -562,7 +580,7 @@ export class TeamBrain {
         // Referee Simulator: from the shoulder, forwards sometimes go in behind. The run is timed off the
         // carrier facing forward — but a run started a moment too early is the classic offside.
         const facingFwd = Math.cos(carrier.facing) * dir > 0.3;
-        if (world.extendedContact && facingFwd && world.rng.next() < this.profile.runs * 0.45 * dt) {
+        if (world.extendedContact && facingFwd && world.rng.next() < this.profile.runs * SHOULDER_RUNS * dt) {
           const lineX = lastDefenderX(world, this.team);
           m.runTimer = 2.2;
           m.runX = clamp(lineX + dir * 9, -L2 + 4, L2 - 4);
@@ -824,7 +842,7 @@ export class TeamBrain {
           if (!rs) return base + noise();
           // 11v11: a clear sight of goal is taken, and when the way forward is closed a strike from distance
           // is a real option too (about a third of real shots come from outside the area).
-          const longShot = 0.24 + m.patience * 0.12 - Math.max(0, shot.distance - 22) * 0.025;
+          const longShot = 0.27 + m.patience * 0.12 - Math.max(0, shot.distance - 22) * 0.025;
           return Math.max(base + (shot.distance < 20 ? 0.12 : 0), longShot) + this.style.shoot + noise();
         })(),
         why: ex ? `quality ${f2(shot.quality)} (threshold ${f2(prof.shotThreshold)}), ${shot.distance.toFixed(0)} m` : undefined,
@@ -894,7 +912,7 @@ export class TeamBrain {
           const rx = clamp(t.pos.x + dir * 4, -L2 + 4, L2 - 4),
             rz = clamp(t.pos.z * 0.9, -W2 + 3, W2 - 3);
           const evL = evaluatePass(world, p, t, rx, rz, prof.reaction * 0.8, true);
-          let uL = evL.success * (0.35 + (evL.value - here) * 3.0) - (1 - evL.success) * lossCost * 0.8 + noise();
+          let uL = evL.success * (OVER_THE_TOP + (evL.value - here) * 3.0) - (1 - evL.success) * lossCost * 0.8 + noise();
           if (depth > 0) uL += OFFSIDE_MISREAD;
           uL += this.style.long;
           options.push({
@@ -921,6 +939,9 @@ export class TeamBrain {
         let u2 = ev2.success * ev2.success * (0.42 + (ev2.value - here) * 3.4) - (1 - ev2.success) * lossCost + noise();
         // Referee Simulator: carriers look for the runner (passers can't judge offside exactly either).
         if (world.extendedContact && this.memory(t).runTimer > 0) u2 += 0.35 + 0.2 * ev2.success + this.style.long;
+        // Referee Simulator: the release is judged by eye, so the ball still goes to a runner who has just
+        // crossed the line (the late through ball: the classic mistimed-run offside).
+        if (world.extendedContact && t.role !== 'DEF' && ev2.success > 0.4 && inOffsidePosition(t, world.players, ball.pos.x, dir) && (t.pos.x * dir - lastDefenderX(world, this.team) * dir) < 2.5) u2 += OFFSIDE_MISREAD;
         options.push({
           label: 'through',
           utility: u2,
