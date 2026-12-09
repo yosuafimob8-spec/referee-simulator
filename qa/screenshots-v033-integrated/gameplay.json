@@ -1,0 +1,56 @@
+{
+ "simMsMed": 0,
+ "simMsP95": 0,
+ "viewMsMed": 0,
+ "viewMsP95": 0,
+ "renderMsMed": 0,
+ "query": "seed=7&mode=manual&bot=0&quality=low&raw=1&half=300&bench=1",
+ "frames": 141,
+ "fpsAvg": 2.627330868534044,
+ "p50ms": 366.70000000000437,
+ "p95ms": 483.3000000000029,
+ "p99ms": 1066.699999999997,
+ "heapFirstMB": 31.25922966003418,
+ "heapLastMB": 31.529579162597656,
+ "gpuMem": [
+  null,
+  null
+ ],
+ "heapSeries": [
+  31.3
+ ],
+ "heapMaxMB": 31.529579162597656,
+ "draws": 97,
+ "tris": 172818,
+ "score": [
+  0,
+  0
+ ],
+ "cam": [
+  7.489098335761358,
+  1.68,
+  -7.489098335761355,
+  1,
+  -0.03694532737378515,
+  -0.3823773264365866,
+  -0.015303255664535755,
+  0.9231405274271722,
+  74,
+  1.32704482162041,
+  2.224,
+  1,
+  1,
+  0.3,
+  1200
+ ],
+ "minute": 1,
+ "phase": "playing",
+ "incidents": 2,
+ "incidentTypes": {
+  "whistle": 2
+ },
+ "malePlayers": 22,
+ "simTime": 15.008333333333121,
+ "errors": [],
+ "logs": []
+}
