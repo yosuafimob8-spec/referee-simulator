@@ -1037,6 +1037,18 @@ export class Match {
     // The ball is dead and stationary on its spot until the restart is taken (Laws 8, 13–17). Players
     // crowding round (protests, a confrontation) could knock it off the spot, out of the taker's reach.
     if (r.type !== 'throwIn' && w.ball.heldBy === null && hyp(w.ball.pos.x - r.x, w.ball.pos.z - r.z) > 0.05) w.ball.reset(r.x, r.z);
+    // Likewise the taker: if someone crowding round barged him away from the ball, he walks back behind it
+    // (otherwise an AI taker, held still, could never reach the ball and the match stalled).
+    if (r.type !== 'throwIn' && !taker.humanControlled && w.ball.heldBy === null) {
+      const f = taker.facing;
+      const sx = r.x - Math.cos(f) * 0.6,
+        sz = r.z - Math.sin(f) * 0.6;
+      const d = hyp(sx - taker.pos.x, sz - taker.pos.z);
+      if (d > 0.4) {
+        cmd.move.set((sx - taker.pos.x) / d, (sz - taker.pos.z) / d);
+        cmd.face?.set(r.x - taker.pos.x, r.z - taker.pos.z);
+      }
+    }
     for (const id of this.wallIds) {
       const c = this.commands[id];
       c.move.set(0, 0);
