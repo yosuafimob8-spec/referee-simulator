@@ -156,6 +156,7 @@ export class MatchView {
   readonly turf = new TurfParticles();
   readonly trail = new BallTrail();
   private rigs: PlayerVisual[] = [];
+  get candidateCount(){return this.rigs.filter(r=>r instanceof Footballer&&r.candidateModel).length;}
   private atlases: THREE.Texture[] = [];
   private ball: THREE.Mesh;
   private sky: THREE.Object3D;

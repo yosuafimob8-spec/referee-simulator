@@ -48,6 +48,8 @@ export interface BodyAssets {
  * (see docs/governance/third-party-assets.md). Loaded once at boot and shared by every player instance.
  */
 export interface CharacterAssets {
+  /** Optional experimental MakeHuman skin, sharing the existing animation bank. */
+  candidate?: GLTF;
   /** The reference body: the animations are baked against it, and the kit shader is calibrated to it. */
   body: GLTF;
   /** Every available body. `f` is missing if its file failed to load; players then use `m`. */
@@ -85,7 +87,7 @@ async function loadModel(loader: GLTFLoader, url: string, onProgress?: (e: Progr
  * pose sampler). The reference body is required; the second body is optional (see {@link CharacterAssets}).
  * @param onProgress - called with the overall download fraction, 0–1, for the loading bar
  */
-export async function loadCharacterAssets(onProgress?: (f: number) => void): Promise<CharacterAssets> {
+export async function loadCharacterAssets(onProgress?: (f: number) => void, useCandidate = false): Promise<CharacterAssets> {
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
   const files = ['player.glb', 'hair.glb', 'anims.glb', 'player_f.glb'];
@@ -121,6 +123,7 @@ export async function loadCharacterAssets(onProgress?: (f: number) => void): Pro
   // Football motion capture (retargeted GameplayFootball clips, public domain). Optional: without it the
   // footballers fall back to Open Clutch XI's procedural kicks, tackles and headers.
   const football = optional(loadModel(loader, base + 'anims_football.glb'));
+  const candidateLoad = useCandidate ? loader.loadAsync(base+'makehuman/player-01-match.glb') : Promise.resolve(undefined);
   const [body, hairGltf, anims, light, dark, bodyF, lightF, darkF] = await Promise.all([
     load(files[0], 0),
     load(files[1], 1),
@@ -158,7 +161,8 @@ export async function loadCharacterAssets(onProgress?: (f: number) => void): Pro
   const bank = bakeAnimations(body.scene, clips);
   const bodies: CharacterAssets['bodies'] = { m: { type: 'm', gltf: body, skins: { light, dark }, fit: measureBody(body) } };
   if (bodyF && lightF && darkF) bodies.f = { type: 'f', gltf: bodyF, skins: { light: lightF, dark: darkF }, fit: measureBody(bodyF, 1.395) };
-  return { body, bodies, hair, clips, bank, skins: { light, dark }, leftFootForward };
+  const candidate = await candidateLoad;
+  return { body, bodies, hair, clips, bank, skins: { light, dark }, leftFootForward, candidate };
 }
 
 /**

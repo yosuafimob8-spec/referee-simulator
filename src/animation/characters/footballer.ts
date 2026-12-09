@@ -181,6 +181,8 @@ type ClipName =
  */
 export class Footballer implements PlayerVisual {
   readonly root = new THREE.Group();
+  readonly candidateModel: boolean;
+  private candidateParts: THREE.SkinnedMesh[] = [];
   private pivot = new THREE.Group();
   private model: THREE.Object3D;
   private bones = new Map<string, THREE.Bone>();
@@ -214,7 +216,8 @@ export class Footballer implements PlayerVisual {
   ) {
     // The requested body, or the reference body if that one failed to load.
     const bodyAssets = assets.bodies[look.body] ?? assets.bodies.m;
-    this.model = SkeletonUtils.clone(bodyAssets.gltf.scene);
+    this.candidateModel=!!assets.candidate && seed<1000 && !kit.keeper;
+    this.model = SkeletonUtils.clone(this.candidateModel?assets.candidate!.scene:bodyAssets.gltf.scene);
     // Each character starts its looping reactions at a different point, so team-mates never move in unison.
     this.loopOffset = ((seed * 0.6180339) % 1) * 3;
     this.pivot.position.y = PIVOT_HEIGHT;
@@ -224,13 +227,14 @@ export class Footballer implements PlayerVisual {
     this.root.add(this.pivot);
 
     this.model.traverse((o) => {
-      if ((o as THREE.Bone).isBone) this.bones.set(o.name, o as THREE.Bone);
+      if ((o as THREE.Bone).isBone) {const key=this.candidateModel?(o.name==='Root'?'root':o.name==='head'?'Head':o.name):o.name;this.bones.set(key,o as THREE.Bone);}
     });
     let bodyParent: THREE.Object3D | null = null;
     this.model.traverse((o) => {
       const m = o as THREE.SkinnedMesh;
       if (!m.isSkinnedMesh) return;
       m.frustumCulled = false;
+      if(this.candidateModel){this.candidateParts.push(m);if(o.name==='player-01-body')this.lods[0]=m;return;}
       if (o.name.startsWith('Body_LOD')) {
         const idx = Number(o.name.slice(-1));
         this.lods[idx] = m;
@@ -242,8 +246,9 @@ export class Footballer implements PlayerVisual {
     // One skeleton per player: SkeletonUtils.clone gives every skinned mesh its own Skeleton, and each
     // visible skeleton recomputes 65 bone matrices and re-uploads its bone texture every frame.
     // All of this character's meshes use the same joints and bind pose, so they share the body's.
+    if(!this.lods[0])throw Error('Character skin missing primary body');
     const shared = this.lods[0].skeleton;
-    for (const m of [...this.lods.slice(1), ...this.faceParts] as THREE.SkinnedMesh[]) {
+    for (const m of [...this.lods.slice(1), ...this.faceParts, ...this.candidateParts] as THREE.SkinnedMesh[]) {
       if (
         m &&
         m.skeleton !== shared &&
@@ -255,6 +260,10 @@ export class Footballer implements PlayerVisual {
       )
         m.bind(shared, m.bindMatrix);
     }
+    if(this.candidateModel){
+      const palette:Record<string,string>={kit_shirt:kit.shirt,kit_collar:kit.trim,kit_shorts:kit.shorts,socks_solid:kit.socks,kit_boots:kit.boots,eyebrow:look.hairColour};
+      for(const mesh of this.candidateParts){const mat=(mesh.material as THREE.MeshStandardMaterial).clone();const color=palette[mat.name];if(color){mat.color.set(color);mat.map=null;}else if(mat.name==='skin'){mat.color.set(look.skin==='dark'?'#956848':'#e0be9d');}mesh.material=mat;this.materials.push(mat);}
+    }else{
     // Kit material on all body LODs; hair-coloured eyebrows.
     const srcMat = this.lods[0].material as THREE.MeshStandardMaterial;
     const skinMap = look.skin === 'light' ? bodyAssets.skins.light : bodyAssets.skins.dark;
@@ -304,6 +313,7 @@ export class Footballer implements PlayerVisual {
       this.hairMeshes.push(mesh);
     }
 
+    }
     const bank = assets.bank;
     const qBones = bank.quatBones.map((n) => this.bones.get(n));
     const pBones = bank.posBones.map((n) => this.bones.get(n));
@@ -321,12 +331,14 @@ export class Footballer implements PlayerVisual {
 
   setShadows(on: boolean): void {
     for (const l of this.lods) if (l) l.castShadow = on;
+    for(const m of this.candidateParts)m.castShadow=on;
     // Hair does not cast: an extra shadow-pass draw per player for a few pixels of shadow.
     for (const h of this.hairMeshes) h.castShadow = false;
   }
 
   private setLOD(i: number): void {
     this.lod = i;
+    if(this.candidateModel){for(const part of this.candidateParts)part.visible=i===0||!part.name.startsWith('eye_decal')&&!part.name.startsWith('eyebrow');return;}
     this.lods.forEach((l, k) => {
       if (l) l.visible = k === i;
     });

@@ -29,6 +29,7 @@ const q = new URLSearchParams(location.search || location.hash.slice(1));
 const num = (k: string, d: number) => (q.has(k) ? Number(q.get(k)) : d);
 const seed = num('seed', Math.floor(Math.random() * 100000));
 const squad = 'men' as const;
+const useCandidate=q.get('model')==='makehuman';
 const human = !q.has('mode') || (q.get('mode') === 'manual' && q.get('bot') === '0');
 const mode = human || q.get('mode') === 'manual' ? 'manual' : 'auto';
 const half = num('half', 300);
@@ -54,10 +55,11 @@ interface QAStats {
   finished: boolean;
   cam: number[];
   malePlayers: number;
+  candidatePlayers: number;
   incidentTypes: Record<string,number>;
   simTime: number;
 }
-const qa: QAStats = { ready: false, frames: 0, frameMs: [], heapMB: [], drawCalls: 0, triangles: 0, phase: '', score: [0, 0], minute: 0, errors: [], incidents: 0, finished: false, cam: [], malePlayers: 0, incidentTypes: {}, simTime: 0 };
+const qa: QAStats = { ready: false, frames: 0, frameMs: [], heapMB: [], drawCalls: 0, triangles: 0, phase: '', score: [0, 0], minute: 0, errors: [], incidents: 0, finished: false, cam: [], malePlayers: 0, candidatePlayers:0, incidentTypes: {}, simTime: 0 };
 (window as unknown as { __engineQA: QAStats }).__engineQA = qa;
 window.addEventListener('error', (e) => qa.errors.push(String(e.message)));
 window.addEventListener('unhandledrejection', (e) => qa.errors.push(String((e as PromiseRejectionEvent).reason)));
@@ -76,7 +78,7 @@ async function main(): Promise<void> {
   const cam = new CameraRig(m.pitch, stage.clientWidth / Math.max(1, stage.clientHeight));
   renderer.applyQuality(quality, cam.camera);
   const [characters, surface] = await Promise.all([
-    loadCharacterAssets().catch((e) => {
+    loadCharacterAssets(undefined,useCandidate).catch((e) => {
       console.warn('characters unavailable', e);
       return null;
     }),
@@ -89,6 +91,8 @@ async function main(): Promise<void> {
   m.options.teamNames[1] = b.name;
   if (human && !characters) throw Error('Model karakter 3D gagal dimuat; pertandingan tidak dimulai.');
   const view = new MatchView(m, [a, b], { ...QUALITY[quality] }, tod, characters, { renderer: renderer.renderer, surface }, squad);
+  qa.candidatePlayers=view.candidateCount;
+  if(useCandidate&&qa.candidatePlayers!==20)throw Error('Expected 20 experimental outfield models, got '+qa.candidatePlayers);
   qa.malePlayers = m.world.players.filter(p=>bodyFor(squad,p.team,p.index)==='m').length;
   renderer.scene.add(view.root);
   const env = view.env;
