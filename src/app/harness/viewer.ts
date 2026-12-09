@@ -19,6 +19,7 @@ import { MatchView } from '../../render/matchView';
 import { loadSurfaceTextures } from '../../render/environment';
 import type { TimeOfDay } from '../../render/stadium';
 import { CameraRig } from '../../camera/camera';
+import { bodyFor } from '../../animation/characters/squad';
 import { loadCharacterAssets } from '../../animation/characters/assets';
 import { NATIONS } from '../../football/nations';
 import type { IncidentEvent } from '../../shared/footballApi';
@@ -27,6 +28,7 @@ import type { Quality } from '../../shared/settings';
 const q = new URLSearchParams(location.search || location.hash.slice(1));
 const num = (k: string, d: number) => (q.has(k) ? Number(q.get(k)) : d);
 const seed = num('seed', Math.floor(Math.random() * 100000));
+const squad = 'men' as const;
 const human = !q.has('mode') || (q.get('mode') === 'manual' && q.get('bot') === '0');
 const mode = human || q.get('mode') === 'manual' ? 'manual' : 'auto';
 const half = num('half', 300);
@@ -51,8 +53,11 @@ interface QAStats {
   incidents: number;
   finished: boolean;
   cam: number[];
+  malePlayers: number;
+  incidentTypes: Record<string,number>;
+  simTime: number;
 }
-const qa: QAStats = { ready: false, frames: 0, frameMs: [], heapMB: [], drawCalls: 0, triangles: 0, phase: '', score: [0, 0], minute: 0, errors: [], incidents: 0, finished: false, cam: [] };
+const qa: QAStats = { ready: false, frames: 0, frameMs: [], heapMB: [], drawCalls: 0, triangles: 0, phase: '', score: [0, 0], minute: 0, errors: [], incidents: 0, finished: false, cam: [], malePlayers: 0, incidentTypes: {}, simTime: 0 };
 (window as unknown as { __engineQA: QAStats }).__engineQA = qa;
 window.addEventListener('error', (e) => qa.errors.push(String(e.message)));
 window.addEventListener('unhandledrejection', (e) => qa.errors.push(String((e as PromiseRejectionEvent).reason)));
@@ -83,7 +88,8 @@ async function main(): Promise<void> {
   m.options.teamNames[0] = a.name;
   m.options.teamNames[1] = b.name;
   if (human && !characters) throw Error('Model karakter 3D gagal dimuat; pertandingan tidak dimulai.');
-  const view = new MatchView(m, [a, b], { ...QUALITY[quality] }, tod, characters, { renderer: renderer.renderer, surface }, 'mixed');
+  const view = new MatchView(m, [a, b], { ...QUALITY[quality] }, tod, characters, { renderer: renderer.renderer, surface }, squad);
+  qa.malePlayers = m.world.players.filter(p=>bodyFor(squad,p.team,p.index)==='m').length;
   renderer.scene.add(view.root);
   const env = view.env;
   renderer.scene.environment = env?.envMap ?? null;
@@ -108,6 +114,7 @@ async function main(): Promise<void> {
   const queue: IncidentEvent[] = [];
   engine.on('incident', (i) => {
     qa.incidents++;
+    qa.incidentTypes[i.type]=(qa.incidentTypes[i.type]??0)+1;
     if (!human && i.type !== 'collision') say(`${i.minute.toFixed(0).padStart(2)}' #${i.id} ${i.type}${describe(i)} [${i.status}]`);
     if (mode === 'manual' && bot) queue.push(i);
   });
@@ -116,7 +123,7 @@ async function main(): Promise<void> {
   engine.on('card', (c) => say(`${c.card.toUpperCase()} card #${c.playerId}`));
   engine.on('phase', (p) => (qa.phase = p.phase));
 
-  const referee = human ? new HumanReferee(engine, view, cam.camera, stage) : null;
+  const referee = human ? new HumanReferee(engine, view, cam.camera, stage, q.get('assist')!=='0') : null;
   if (human) { hud.style.display = 'none'; log.style.display = 'none'; }
   let last = performance.now();
   let fpsAcc = 0,
@@ -125,11 +132,13 @@ async function main(): Promise<void> {
   let celebrate = 0;
   const frame = (now: number) => {
     // rAF timestamps can precede performance.now() taken before the first frame: never a negative dt.
-    const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
+    const elapsed = Math.max(0, (now-last)/1000);
+    const dt = Math.min(.1,elapsed);
+    const simDt = Math.min(.25,elapsed);
     last = now;
     try {
       referee?.beforeStep();
-      const alpha = referee?.simulationPaused ? 1 : engine.update(dt * speed);
+      const alpha = referee?.simulationPaused ? 1 : engine.update(simDt * speed);
       if (mode === 'manual' && bot) botReferee(engine, queue);
       const reviewFrame = referee?.reviewFrame(dt);
       const prev = reviewFrame ?? engine.prevFrame;
@@ -156,7 +165,7 @@ async function main(): Promise<void> {
       throw err;
     }
     // Stats.
-    fpsAcc += dt;
+    fpsAcc += elapsed;
     fpsN++;
     if (fpsAcc > 0.5) {
       fps = fpsN / fpsAcc;
@@ -166,7 +175,7 @@ async function main(): Promise<void> {
     referee?.refresh(dt);
     qa.frames++;
     if (bench) {
-      qa.frameMs.push(dt * 1000);
+      qa.frameMs.push(elapsed * 1000);
       const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
       if (mem && qa.frames % 60 === 0) qa.heapMB.push(mem.usedJSHeapSize / 1048576);
     }
@@ -177,6 +186,7 @@ async function main(): Promise<void> {
     qa.score = [m.score[0], m.score[1]];
     qa.minute = c.half === 2 ? 45 + c.minute - 45 : c.minute;
     qa.finished = engine.finished;
+    qa.simTime = c.simTime;
     qa.ready = true;
     qa.cam = [cam.camera.position.x, cam.camera.position.y, cam.camera.position.z, cam.camera.up.y, cam.camera.quaternion.x, cam.camera.quaternion.y, cam.camera.quaternion.z, cam.camera.quaternion.w, cam.camera.fov, cam.camera.projectionMatrix.elements[5], cam.camera.aspect, view.root.matrixWorld.elements[5], renderer.scene.matrixWorld.elements[5], cam.camera.near, cam.camera.far];
     if (!human && showHud && qa.frames % 6 === 0) {

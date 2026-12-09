@@ -11,3 +11,7 @@ Neutral reaction captions; manual player selection after whistle with distance-s
 
 ## V0.3.2
 Original procedural first-person 3D referee arm, hand and card, animated on actual card events. Camera remains first-person; overlay rendered after world pass. Browser QA exercises the caution menu; the card capture is deliberately staged. Correctly ignored legal contacts/minor injuries count as correct. Existing player meshes remain CC0 Quaternius; no PES mesh or license claim. Offside and sliding tackle tuning require Claude's rebalancing; actual Android performance remains unmeasured.
+
+
+## V0.3.3
+Default match uses all 22 male bodies and short-hair variants; officials also use male bodies. Existing CC0 model still used, no new PES assets. Optional observation assistance ON by default, toggle OFF for unassisted manual referee: actual engine events only, no automatic whistles, no suggestion or sanction answer. Tap cue to look toward event. Report counts actual incidents. Separate bounded simulation elapsed from render smoothing to avoid 0.1s clipping of simulation at low FPS; benchmark uses true wall frame intervals. Five-seed natural manual test handles only required dead-ball decisions, not fabricated offences. Claude AI tuning unchanged.

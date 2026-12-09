@@ -36,3 +36,7 @@
 .ref-v3 .playerlist button{font-size:10px;min-height:31px;border-radius:6px;text-align:left;padding:5px;overflow-wrap:anywhere}
 .ref-v3 .playerlist button[aria-pressed=true]{border:2px solid #f9d46a}
 .ref-v3 .reaction{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);padding:5px 9px;background:#0b1727aa;border-radius:6px;font-size:10px;white-space:nowrap}
+
+.ref-v3 .assist{position:absolute;left:12px;top:42px;min-height:29px;font-size:10px;padding:4px 9px;border-radius:6px}
+.ref-v3 .observation{position:absolute;left:50%;top:83px;transform:translateX(-50%);min-height:30px;background:#795615e0;border-color:#ffdc80;padding:5px 12px;font-size:11px;white-space:nowrap}
+@media(max-height:440px){.ref-v3 .assist{top:31px}.ref-v3 .observation{top:70px;font-size:10px;min-height:26px}}

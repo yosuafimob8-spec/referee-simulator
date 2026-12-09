@@ -8,6 +8,7 @@ import { expected, applySelection, correctlyIgnored, type Selection } from './li
 import { aimedPlayer, chooseIncident, opposite, separateReferee, type Offence } from './interaction';
 import { applyReport, loadCareer, newCareer, ranks } from '../../packages/referee-engine/src/career/progression';
 import './refereeHud.css';
+import { observationLabel } from './observation';
 import { RefereeCardView } from './cardView';
 
 type RecordEntry={incident:IncidentEvent;correct?:boolean;critical:boolean};
@@ -17,21 +18,23 @@ const kicks:ReadonlyArray<{label:string;kind:RestartDecision['kind'];indirect?:b
 const phaseLabel=(p:string)=>p==='halfTime'?'Istirahat':p==='fullTime'?'Selesai':p==='awaitingDecision'?'Bola mati':p==='kickoff'?'Kickoff':p==='stoppage'||p==='restart'?'Restart':'Bola hidup';
 
 export class HumanReferee{
- private root=document.createElement('section');private score=document.createElement('div');private hint=document.createElement('div');private notice=document.createElement('div');private wheel=document.createElement('div');private cross=document.createElement('div');private targetLabel=document.createElement('div');private meter=document.createElement('div');private ballMark=document.createElement('div');private replayBar=document.createElement('div');private playerPicker=document.createElement('div');private reaction=document.createElement('div');private reactionUntil=0;
+ private root=document.createElement('section');private score=document.createElement('div');private hint=document.createElement('div');private notice=document.createElement('div');private wheel=document.createElement('div');private cross=document.createElement('div');private targetLabel=document.createElement('div');private meter=document.createElement('div');private ballMark=document.createElement('div');private replayBar=document.createElement('div');private playerPicker=document.createElement('div');private reaction=document.createElement('div');private reactionUntil=0;private assistBtn:HTMLButtonElement;private observation:HTMLButtonElement;private cue:{id:number;at:{x:number;z:number};label:string;time:number}|null=null;
  private whistle:HTMLButtonElement;private advantage:HTMLButtonElement;private cameraBtn:HTMLButtonElement;private end:HTMLButtonElement;
  private entries=new Map<number,RecordEntry>();private keys=new Set<string>();private joy={x:0,y:0};private sprint=false;private joystickPointer:number|null=null;private lookPointer:number|null=null;private lookX=0;private lookY=0;
  private yaw=0;private pitch=-.08;private firstPerson=true;private cameraSnap=true;private focus:PlayerState|undefined;private lockedId:number|null=null;private stamina=100;private falseCalls=0;private cardView=new RefereeCardView();
  private whistleId:number|null=null;private whistleTime:number|null=null;private menu:Menu|null=null;private reason:Offence|'noGoal'|'out'|'drop'='foul';private draft:RestartDecision={kind:'freeKick',team:0};private review:{from:number;to:number;t:number;angle:number;x:number;z:number}|null=null;private frame:Frame;private noticeUntil=0;private accum=1;private finished=false;
  private matchId=globalThis.crypto?.randomUUID?.()??String(Date.now())+'-'+Math.random();private lastAudio=0;
  private audio=new Audio('./assets/audio/whistle_short.mp3');
- constructor(private engine:FootballEngine,private view:MatchView,private camera:THREE.PerspectiveCamera,stage:HTMLElement){
+ constructor(private engine:FootballEngine,private view:MatchView,private camera:THREE.PerspectiveCamera,stage:HTMLElement,private assisted=true){
    this.frame=new Frame(engine.frame.playerCount);const o=engine.match.officials.referee;const b=engine.getState().ball.pos;this.yaw=Math.atan2(b.x-o.x,b.z-o.z);engine.match.officials.manualVelocity={x:0,z:0};
    engine.on('incident',i=>{if(i.type==='collision'||i.type==='whistle')return;this.entries.set(i.id,{incident:structuredClone(i),critical:i.type==='goal'||(i.type==='foul'&&(i.facts.insidePenaltyArea||i.suggestion.card==='red'))||(i.type==='handball'&&i.facts.insidePenaltyArea)||(i.type==='injury'&&i.severity==='serious')||(i.type==='confrontation'&&i.violent)});});
+   engine.on('incident',i=>{const label=observationLabel(i.type);if(!label||i.status!=='open')return;this.cue={id:i.id,at:{...i.at},label,time:i.time};});
    engine.on('whistle',()=>this.sound());engine.on('reaction',r=>{const labels={appeal:'Pemain meminta keputusan',protest:'Pemain memprotes',innocent:'Pemain membantah',crowdReferee:'Pemain mendekati wasit',confront:'Pemain berkerumun',cardDismay:'Reaksi terhadap kartu',celebrateDecision:'Pemain bereaksi'};this.reaction.textContent=labels[r.kind];this.reactionUntil=performance.now()+2400;this.reaction.hidden=false;});engine.on('card',r=>{this.cardView.show(r.card);});
-   this.root.className='ref-v3';this.root.dataset.build='V0.3.2-INTEGRATED';stage.append(this.root);
+   this.root.className='ref-v3';this.root.dataset.build='V0.3.3-INTEGRATED';stage.append(this.root);
    this.score.className='score';this.hint.className='hint';this.notice.className='notice';this.notice.hidden=true;this.notice.setAttribute('aria-live','polite');this.meter.className='meter';this.cross.className='cross';this.targetLabel.className='target';this.ballMark.className='ballmark';this.ballMark.textContent='● BOLA';this.ballMark.hidden=true;this.wheel.className='wheel';this.wheel.hidden=true;this.wheel.setAttribute('role','dialog');this.wheel.setAttribute('aria-label','Keputusan wasit');this.replayBar.className='replaybar';this.replayBar.hidden=true;
-   const badge=document.createElement('small');badge.className='build';badge.textContent='V0.3.2 · INTEGRATED';
+   const badge=document.createElement('small');badge.className='build';badge.textContent='V0.3.3 · INTEGRATED';
    this.root.append(this.score,this.hint,this.notice,this.meter,this.cross,this.targetLabel,this.ballMark,badge);
+   this.assistBtn=this.button(this.root,'',()=>{this.assisted=!this.assisted;this.refresh(1);},'assist');this.observation=this.button(this.root,'',()=>this.lookAtObservation(),'observation');this.observation.hidden=true;
    const dock=document.createElement('div');dock.className='dock';this.root.append(dock);
    this.whistle=this.button(dock,'Peluit kickoff',()=>this.onWhistle(),'whistle');
    this.advantage=this.button(dock,'Advantage',()=>this.onAdvantage(),'secondary');
@@ -59,6 +62,7 @@ export class HumanReferee{
  get simulationPaused(){return !!this.review;}
  private dead(){const a=this.engine.match.awaiting;return a&&(a.type==='goal'||a.type==='ballOut')?a:null;}
  private candidate(kind?:Offence){const s=this.engine.getState();const o=this.engine.match.officials.referee;return chooseIncident(s.openIncidents,kind,this.lockedId,{x:o.x,z:o.z},this.whistleTime??s.clock.simTime);}
+ private lookAtObservation(){if(!this.cue||this.menu||this.review)return;const o=this.engine.match.officials.referee;this.yaw=Math.atan2(this.cue.at.x-o.x,this.cue.at.z-o.z);this.pitch=-.08;this.cameraSnap=true;}
  private onWhistle(){const s=this.engine.getState();if(this.review||this.finished)return;if(this.menu){this.say('Selesaikan keputusan terlebih dahulu');return;}
    if(s.phase==='kickoff'||s.phase==='halfTime'){this.sound();this.say(this.engine.commands.whistleKickoff());return;}
    if(s.phase!=='playing'&&s.phase!=='awaitingDecision'){this.say('Tunggu restart');return;}
@@ -132,6 +136,7 @@ export class HumanReferee{
  refresh(dt:number){this.accum+=dt;if(this.accum<.12)return;this.accum=0;const s=this.engine.getState(),c=s.clock;
    this.score.textContent=s.teams[0].name+'  '+s.teams[0].score+' – '+s.teams[1].score+'  '+s.teams[1].name+'  |  '+c.minute+':'+String(c.second).padStart(2,'0')+(c.regulationOver?' +'+Math.floor(c.addedElapsed):'');
    this.hint.textContent=this.review?'Tayangan ulang':this.menu?'Peluit dibunyikan · pilih keputusan':phaseLabel(s.phase);
+   this.assistBtn.textContent=this.assisted?'Bantuan: ON':'Bantuan: OFF';this.assistBtn.setAttribute('aria-pressed',String(this.assisted));const cue=this.cue;const active=cue&&c.simTime-cue.time<=8&&s.openIncidents.some(i=>i.id===cue.id&&i.status==='open');this.observation.hidden=!(this.assisted&&active&&!this.menu&&!this.review&&s.phase==='playing');if(cue&&!this.observation.hidden)this.observation.textContent=cue.label+' · Lihat';
    this.meter.textContent='STAMINA '+Math.round(this.stamina)+'%';this.cameraBtn.textContent=this.firstPerson?'Kamera 3P':'Kamera 1P';
    this.whistle.textContent=s.phase==='kickoff'||s.phase==='halfTime'?'Peluit kickoff':'PELUIT';this.whistle.disabled=this.paused||!['playing','awaitingDecision','kickoff','halfTime'].includes(s.phase);
    this.advantage.hidden=this.paused||s.phase!=='playing';this.end.hidden=this.paused||!c.periodDue||s.phase==='awaitingDecision'||s.phase==='fullTime'||s.phase==='halfTime'||s.phase==='kickoff';
@@ -141,5 +146,5 @@ export class HumanReferee{
  }
  private finalReport(){const records=[...this.entries.values()];const total=records.length+this.falseCalls;const correct=records.filter(r=>r.correct===true||(r.correct===undefined&&correctlyIgnored(r.incident))).length;const criticalErrors=records.filter(r=>r.critical&&r.correct!==true&&!(r.correct===undefined&&correctlyIgnored(r.incident))).length;const rating=total?Math.max(0,Math.round((10*correct/total-.4*criticalErrors)*10)/10):null;let career=newCareer();try{const raw=localStorage.getItem('referee-career-v1');if(raw)career=loadCareer(raw);}catch{}
    career=applyReport(career,{matchId:this.matchId,rating,total,criticalErrors});let saved=true;try{localStorage.setItem('referee-career-v1',JSON.stringify(career));}catch{saved=false;}
-   const report=document.createElement('div');report.className='report';report.textContent='Akurasi '+correct+'/'+total+' · Rating '+(rating??'—')+' · Peluit salah '+this.falseCalls+' · '+ranks[career.rank]+' · XP '+career.xp+(saved?'':' · gagal simpan');this.button(report,'Pertandingan baru',()=>location.reload());this.root.append(report);}
+   const report=document.createElement('div');report.className='report';const count=(kind:IncidentEvent['type'])=>records.filter(r=>r.incident.type===kind).length;report.textContent='Terdeteksi: '+count('foul')+' pelanggaran · '+count('offside')+' offside · '+count('handball')+' kontak lengan | Akurasi '+correct+'/'+total+' · Rating '+(rating??'—')+' · Peluit salah '+this.falseCalls+' · '+ranks[career.rank]+' · XP '+career.xp+(saved?'':' · gagal simpan');this.button(report,'Pertandingan baru',()=>location.reload());this.root.append(report);}
 }

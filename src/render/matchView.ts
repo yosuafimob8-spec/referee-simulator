@@ -123,7 +123,7 @@ const HAIR_COLOURS = ['#2b1a10', '#141010', '#4a2e1a', '#7a5230', '#c7a15c', '#1
  * Deterministic player appearance: body (from the squad setting), skin tone from the team's palette,
  * hair, beard, height and build. Visual only; nothing here reaches the simulation.
  */
-function appearanceFor(seed: number, skinHex: string, body: BodyType): Appearance {
+function appearanceFor(seed: number, skinHex: string, body: BodyType, mensMatch = false): Appearance {
   const c = new THREE.Color(skinHex);
   const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
   const dark = lum < 0.35;
@@ -132,7 +132,7 @@ function appearanceFor(seed: number, skinHex: string, body: BodyType): Appearanc
     ? new THREE.Color(1, 1, 1).lerp(new THREE.Color(1.15, 1.08, 1.0), clamp((lum - 0.15) * 3, 0, 1))
     : new THREE.Color(1, 1, 1).lerp(new THREE.Color(0.86, 0.74, 0.62), clamp((0.62 - lum) * 3, 0, 1));
   const r = (k: number) => ((seed * 9301 + k * 49297) % 233280) / 233280;
-  const pool = HAIR_POOLS[body];
+  const pool = mensMatch ? (['Hair_Buzzed','Hair_SimpleParted','Hair_Buzzed',null,'Hair_SimpleParted'] as const) : HAIR_POOLS[body];
   return {
     body,
     skin: dark ? 'dark' : 'light',
@@ -141,7 +141,7 @@ function appearanceFor(seed: number, skinHex: string, body: BodyType): Appearanc
     beard: body === 'm' && r(2) < 0.3,
     hairColour: HAIR_COLOURS[Math.floor(r(3) * HAIR_COLOURS.length)],
     height: 0.95 + r(4) * 0.09,
-    build: 0.96 + r(5) * 0.08,
+    build: mensMatch ? 1.00 + r(5) * 0.13 : 0.96 + r(5) * 0.08,
   };
 }
 
@@ -276,7 +276,7 @@ export class MatchView {
               keeper: false,
               gloves: '#ffffff',
             };
-        const look = appearanceFor(p.id * 7 + p.team * 31, club.skinTones[(p.index * 3 + p.team) % club.skinTones.length], bodyFor(squad, p.team, p.index));
+        const look = appearanceFor(p.id * 7 + p.team * 31, club.skinTones[(p.index * 3 + p.team) % club.skinTones.length], bodyFor(squad, p.team, p.index), squad==='men');
         const cell = match.world.players.filter((q) => q.team === p.team).indexOf(p);
         const fb = new Footballer(characters, kitSpec, atlases[p.team], cell, look, p.id);
         fb.setShadows(preset.shadows);
@@ -681,7 +681,7 @@ export class MatchView {
         spec,
         this.officialAtlas,
         0,
-        appearanceFor(1000 + i * 13, tones[i % tones.length], bodyFor('mixed', 0, i)),
+        appearanceFor(1000 + i * 13, tones[i % tones.length], bodyFor('men', 0, i), true),
         1000 + i,
       );
       fb.setShadows(preset.shadows);
