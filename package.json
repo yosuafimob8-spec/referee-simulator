@@ -1,7 +1,7 @@
 {
   "name": "referee-simulator",
   "private": true,
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Referee Simulator: 3D football referee simulation for Android (WebGL2, TypeScript, Three.js). Football Engine based on Open Clutch XI.",
   "license": "EPL-2.0",
   "type": "module",

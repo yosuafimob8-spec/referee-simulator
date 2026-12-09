@@ -28,6 +28,7 @@ await page.goto(`http://localhost:${port}/?${query}`, { waitUntil: 'load' });
 if (!process.env.ROOT) await page.waitForFunction('window.__engineQA && window.__engineQA.ready', { timeout: 120000 });
 if (process.env.HUMAN_CAPTURE === '1') {
   await page.screenshot({path: out + '-kickoff.png'});
+  await page.click('.ref-v3 .careerbtn');await page.waitForSelector('.ref-v3 .careerpanel:not([hidden])');await page.screenshot({path:out+'-career.png'});await page.evaluate(()=>[...document.querySelectorAll('.ref-v3 .careerpanel button')].find(b=>b.textContent==='Ujian kualifikasi').click());await page.screenshot({path:out+'-exam.png'});await page.evaluate(()=>[...document.querySelectorAll('.ref-v3 .careerpanel button')].find(b=>b.textContent==='Batalkan').click());await page.evaluate(()=>[...document.querySelectorAll('.ref-v3 .careerpanel button')].find(b=>b.textContent==='Kembali ke pertandingan').click());
   const started = await page.evaluate(() => {
     const b = [...document.querySelectorAll('button')].find(b => b.textContent === 'Peluit kickoff' && !b.disabled);
     if (!b) return false;
@@ -39,7 +40,7 @@ if (process.env.HUMAN_CAPTURE === '1') {
     const wheel=document.querySelector('.ref-v3 .wheel');
     return {build:document.querySelector('.ref-v3')?.dataset.build,wheelHidden:!!wheel&&getComputedStyle(wheel).display==='none',selects:document.querySelectorAll('.ref-v3 select').length,malePlayers:window.__engineQA?.malePlayers,width:innerWidth,height:innerHeight};
   });
-  if(hud.build!=='V0.3.3-INTEGRATED'||!hud.wheelHidden||hud.selects!==0||hud.malePlayers!==22)throw Error('HUD failed: '+JSON.stringify(hud));
+  if(hud.build!=='V0.3.4-INTEGRATED'||!hud.wheelHidden||hud.selects!==0||hud.malePlayers!==22)throw Error('HUD failed: '+JSON.stringify(hud));
   console.log('V0.3 integrated HUD check: '+JSON.stringify(hud));
   await page.screenshot({path:out+'-first-person.png'});
   await page.click('.ref-v3 .assist');await page.waitForFunction(()=>document.querySelector('.ref-v3 .assist')?.getAttribute('aria-pressed')==='false');await page.click('.ref-v3 .assist');await page.waitForFunction(()=>document.querySelector('.ref-v3 .assist')?.getAttribute('aria-pressed')==='true');
@@ -59,6 +60,7 @@ if (process.env.HUMAN_CAPTURE === '1') {
   await page.click('.ref-v3 .slice[aria-label="VAR / Replay"]');
   await page.waitForSelector('.ref-v3 .replaybar:not([hidden])');
   await page.screenshot({path:out+'-replay.png'});
+  await page.evaluate(()=>[...document.querySelectorAll('.ref-v3 .replaycontrols button')].find(b=>b.textContent==='Garis: OFF').click());await page.waitForFunction(()=>document.querySelector('.ref-v3')?.dataset.replayLine==='true');await page.evaluate(()=>[...document.querySelectorAll('.ref-v3 .replaycontrols button')].find(b=>b.textContent==='Frame ▶').click());await page.screenshot({path:out+'-replay-line.png'});
   await page.evaluate(()=>[...document.querySelectorAll('.ref-v3 .replaybar button')].find(b=>b.textContent==='Kembali').click());
   const choice=await page.evaluate(()=>{const b=[...document.querySelectorAll('.ref-v3 .slice')].find(x=>x.getAttribute('aria-label')==='Peluit keliru');if(!b)return false;b.click();return true;});
   if(!choice)throw Error('Wrong-whistle option missing');

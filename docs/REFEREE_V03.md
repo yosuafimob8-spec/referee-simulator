@@ -15,3 +15,7 @@ Original procedural first-person 3D referee arm, hand and card, animated on actu
 
 ## V0.3.3
 Default match uses all 22 male bodies and short-hair variants; officials also use male bodies. Existing CC0 model still used, no new PES assets. Optional observation assistance ON by default, toggle OFF for unassisted manual referee: actual engine events only, no automatic whistles, no suggestion or sanction answer. Tap cue to look toward event. Report counts actual incidents. Separate bounded simulation elapsed from render smoothing to avoid 0.1s clipping of simulation at low FPS; benchmark uses true wall frame intervals. Five-seed natural manual test handles only required dead-ball decisions, not fabricated offences. Claude AI tuning unchanged.
+
+
+## V0.3.4
+Replay scrub, step at buffer sample rate, pause, variable playback and user-selected team reference line derived from recorded center positions, ball and second-last defender. Approximate line, not calibrated body-part VAR or automatic pass-time detection; no verdict shown. Career panel and qualification exam now usable at first kickoff; existing performance/XP/reputation rank ladder preserved. Protest response focuses a real reacting player and changes own composure only; no claim to change engine player reaction. New model replacement remains separate Claude task. Existing AI and physics unmodified.
