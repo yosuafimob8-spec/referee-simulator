@@ -12,34 +12,32 @@
  */
 
 import * as THREE from 'three';
-import { FootballEngine } from '../engine';
+import { HumanReferee } from '../../referee/liveController';
+import { FootballEngine } from '../../football/engine';
 import { Renderer, QUALITY } from '../../render/renderer';
 import { MatchView } from '../../render/matchView';
 import { loadSurfaceTextures } from '../../render/environment';
 import type { TimeOfDay } from '../../render/stadium';
 import { CameraRig } from '../../camera/camera';
+import { bodyFor } from '../../animation/characters/squad';
 import { loadCharacterAssets } from '../../animation/characters/assets';
-import { NATIONS } from '../nations';
+import { NATIONS } from '../../football/nations';
 import type { IncidentEvent } from '../../shared/footballApi';
 import type { Quality } from '../../shared/settings';
 
-// Parameters from the query string, or from the #hash (hosts such as a claude.ai artifact pass only a hash).
 const q = new URLSearchParams(location.search || location.hash.slice(1));
 const num = (k: string, d: number) => (q.has(k) ? Number(q.get(k)) : d);
 const seed = num('seed', Math.floor(Math.random() * 100000));
-const mode = q.get('mode') === 'manual' ? 'manual' : 'auto';
+const squad = 'men' as const;
+const human = !q.has('mode') || (q.get('mode') === 'manual' && q.get('bot') === '0');
+const mode = human || q.get('mode') === 'manual' ? 'manual' : 'auto';
 const half = num('half', 300);
-const touch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
-const quality = (q.get('quality') as Quality) || (touch ? 'low' : 'medium');
+const quality = (q.get('quality') as Quality) || (matchMedia('(pointer: coarse)').matches ? 'low' : 'medium');
 const tod = (q.get('tod') as TimeOfDay) || 'day';
 const speed = num('speed', 1);
-const bot = q.get('bot') !== '0';
-/** QA: a bot referee that waves away every foul (to record players protesting a wrong decision). */
-const badRef = q.get('badref') === '1';
+const bot = !human && q.get('bot') !== '0';
 const showHud = q.get('hud') !== '0';
 const bench = q.get('bench') === '1';
-const closeCam = Math.min(0.7, Math.max(0, num('close', 0)));
-const closeCopy = new THREE.PerspectiveCamera();
 
 interface QAStats {
   ready: boolean;
@@ -55,12 +53,11 @@ interface QAStats {
   incidents: number;
   finished: boolean;
   cam: number[];
-  simMs: number[];
-  viewMs: number[];
-  renderMs: number[];
-  gpuMem: Array<[number, number]>;
+  malePlayers: number;
+  incidentTypes: Record<string,number>;
+  simTime: number;
 }
-const qa: QAStats = { ready: false, frames: 0, frameMs: [], heapMB: [], drawCalls: 0, triangles: 0, phase: '', score: [0, 0], minute: 0, errors: [], incidents: 0, finished: false, cam: [], simMs: [], viewMs: [], renderMs: [], gpuMem: [] };
+const qa: QAStats = { ready: false, frames: 0, frameMs: [], heapMB: [], drawCalls: 0, triangles: 0, phase: '', score: [0, 0], minute: 0, errors: [], incidents: 0, finished: false, cam: [], malePlayers: 0, incidentTypes: {}, simTime: 0 };
 (window as unknown as { __engineQA: QAStats }).__engineQA = qa;
 window.addEventListener('error', (e) => qa.errors.push(String(e.message)));
 window.addEventListener('unhandledrejection', (e) => qa.errors.push(String((e as PromiseRejectionEvent).reason)));
@@ -78,7 +75,6 @@ async function main(): Promise<void> {
   const m = engine.match;
   const cam = new CameraRig(m.pitch, stage.clientWidth / Math.max(1, stage.clientHeight));
   renderer.applyQuality(quality, cam.camera);
-  if (q.get('cam') === 'dynamic' || q.get('cam') === 'tactical' || q.get('cam') === 'broadcast') cam.mode = q.get('cam') as 'dynamic';
   const [characters, surface] = await Promise.all([
     loadCharacterAssets().catch((e) => {
       console.warn('characters unavailable', e);
@@ -91,7 +87,9 @@ async function main(): Promise<void> {
   if (b.id === a.id) b = NATIONS[(seed + 1) % NATIONS.length];
   m.options.teamNames[0] = a.name;
   m.options.teamNames[1] = b.name;
-  const view = new MatchView(m, [a, b], { ...QUALITY[quality] }, tod, characters, { renderer: renderer.renderer, surface }, 'mixed');
+  if (human && !characters) throw Error('Model karakter 3D gagal dimuat; pertandingan tidak dimulai.');
+  const view = new MatchView(m, [a, b], { ...QUALITY[quality] }, tod, characters, { renderer: renderer.renderer, surface }, squad);
+  qa.malePlayers = m.world.players.filter(p=>bodyFor(squad,p.team,p.index)==='m').length;
   renderer.scene.add(view.root);
   const env = view.env;
   renderer.scene.environment = env?.envMap ?? null;
@@ -116,97 +114,70 @@ async function main(): Promise<void> {
   const queue: IncidentEvent[] = [];
   engine.on('incident', (i) => {
     qa.incidents++;
-    if (i.type !== 'collision') say(`${i.minute.toFixed(0).padStart(2)}' #${i.id} ${i.type}${describe(i)} [${i.status}]`);
-    if (mode === 'manual') queue.push(i);
+    qa.incidentTypes[i.type]=(qa.incidentTypes[i.type]??0)+1;
+    if (!human && i.type !== 'collision') say(`${i.minute.toFixed(0).padStart(2)}' #${i.id} ${i.type}${describe(i)} [${i.status}]`);
+    if (mode === 'manual' && bot) queue.push(i);
   });
   engine.on('incidentResolved', (i) => say(`    #${i.id} → ${i.status}`));
   engine.on('goalAwarded', (g) => say(`GOAL ${m.teamName(g.team)} ${g.score[0]}-${g.score[1]}`));
   engine.on('card', (c) => say(`${c.card.toUpperCase()} card #${c.playerId}`));
   engine.on('phase', (p) => (qa.phase = p.phase));
 
-  // QA capture mode (?capture=1): no rAF loop; the recorder calls __skipTo(t) (simulate without drawing)
-  // and __frame() (advance exactly 1/30 s and draw), so videos play at real speed whatever the render speed.
-  const capture = q.get('capture') === '1';
-  const focus = { x: 0, z: 0, on: false };
-  (window as unknown as Record<string, unknown>).__skipTo = (t: number) => {
-    while (m.world.time < t && !engine.finished) {
-      engine.step();
-      if (mode === 'manual' && bot) botReferee(engine, queue);
-    }
-    cam.cut();
-    return m.world.time;
-  };
-  (window as unknown as Record<string, unknown>).__focus = (x: number, z: number) => {
-    focus.x = x;
-    focus.z = z;
-    focus.on = true;
-  };
-  (window as unknown as Record<string, unknown>).__incidents = () =>
-    engine.incidents().map((i) => ({ id: i.id, type: i.type, time: i.time, at: i.at, status: i.status, kind: i.type === 'foul' ? i.kind : '' }));
+  const referee = human ? new HumanReferee(engine, view, cam.camera, stage, q.get('assist')!=='0') : null;
+  if (human) { hud.style.display = 'none'; log.style.display = 'none'; }
   let last = performance.now();
   let fpsAcc = 0,
     fpsN = 0,
     fps = 0;
   let celebrate = 0;
-  const frame = (now: number, fixedDt?: number) => {
+  const frame = (now: number) => {
     // rAF timestamps can precede performance.now() taken before the first frame: never a negative dt.
-    const dt = fixedDt ?? Math.max(0, Math.min(0.1, (now - last) / 1000));
+    const elapsed = Math.max(0, (now-last)/1000);
+    const dt = Math.min(.1,elapsed);
+    const simDt = Math.min(.25,elapsed);
     last = now;
     try {
-      renderer.renderer.info.autoReset = false;
-      renderer.renderer.info.reset();
-      const t0 = performance.now();
-      const alpha = engine.update(dt * speed);
-      const t1 = performance.now();
+      referee?.beforeStep();
+      const alpha = referee?.simulationPaused ? 1 : engine.update(simDt * speed);
       if (mode === 'manual' && bot) botReferee(engine, queue);
-      view.interpolate(engine.prevFrame, engine.frame, alpha);
+      const reviewFrame = referee?.reviewFrame(dt);
+      const prev = reviewFrame ?? engine.prevFrame;
+      const next = reviewFrame ?? engine.frame;
+      const blend = reviewFrame ? 1 : alpha;
+      view.hideOfficialsForReview = !!reviewFrame;
+      view.interpolate(prev, next, blend);
       celebrate = m.phase === 'goal' ? celebrate + dt : 0;
-      const fp = focus.on ? new THREE.Vector3(focus.x, 0, focus.z) : null;
-      cam.update(dt, {
-        ball: fp ? fp.lerp(view.ballPos, 0.35) : view.ballPos,
+      if (!referee) cam.update(dt, {
+        ball: view.ballPos,
         ballVel: view.ballVel,
         focus: null,
         attackDir: m.world.attackDir(0),
         subject: m.lastScorer !== null && m.phase === 'goal' ? view.playerPos[m.lastScorer] : null,
         players: view.playerPos,
       });
-      // QA recordings only (?close=0.4): render from a copy pulled towards the aim point (gestures readable);
-      // the camera rig itself is untouched, so its smoothing is unaffected.
-      let viewCam: THREE.PerspectiveCamera = cam.camera;
-      if (closeCam > 0) {
-        closeCopy.copy(cam.camera);
-        closeCopy.position.lerp(cam.aim, closeCam);
-        closeCopy.lookAt(cam.aim);
-        viewCam = closeCopy;
-      }
-      const t2 = performance.now();
-      view.render(engine.prevFrame, engine.frame, alpha, dt, { humanId: null, passTarget: null, penAim: null, time: now / 1000, showIndicator: false }, viewCam, m.phase === 'goal' ? 0.8 : 0.1, 0);
-      const t3 = performance.now();
-      if (q.get('raw') === '1') renderer.renderer.render(renderer.scene, viewCam);
-      else renderer.render(viewCam);
-      if (bench) {
-        qa.simMs.push(t1 - t0);
-        qa.viewMs.push(t3 - t1 - (t2 - t2));
-        qa.renderMs.push(performance.now() - t3);
-      }
+      if (referee) { if (referee.reviewing) referee.updateReviewCamera(); else referee.updateCamera(dt); }
+      view.render(prev, next, blend, dt, { humanId: null, passTarget: null, penAim: null, time: now / 1000, showIndicator: false }, cam.camera, m.phase === 'goal' ? 0.8 : 0.1, 0);
+      if (q.get('raw') === '1') renderer.renderer.render(renderer.scene, cam.camera);
+      else renderer.render(cam.camera);
+      referee?.drawCard(renderer.renderer,dt);
     } catch (err) {
       qa.errors.push(String((err as Error)?.stack ?? err));
       throw err;
     }
     // Stats.
-    fpsAcc += dt;
+    fpsAcc += elapsed;
     fpsN++;
     if (fpsAcc > 0.5) {
       fps = fpsN / fpsAcc;
       fpsAcc = 0;
       fpsN = 0;
     }
+    referee?.refresh(dt);
     qa.frames++;
     if (bench) {
-      qa.frameMs.push(dt * 1000);
+      qa.frameMs.push(elapsed * 1000);
       const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
       if (mem && qa.frames % 60 === 0) qa.heapMB.push(mem.usedJSHeapSize / 1048576);
-      if (qa.frames % 120 === 0) qa.gpuMem.push([renderer.renderer.info.memory.geometries, renderer.renderer.info.memory.textures]);
     }
     const info = renderer.renderer.info.render;
     qa.drawCalls = info.calls;
@@ -215,9 +186,10 @@ async function main(): Promise<void> {
     qa.score = [m.score[0], m.score[1]];
     qa.minute = c.half === 2 ? 45 + c.minute - 45 : c.minute;
     qa.finished = engine.finished;
+    qa.simTime = c.simTime;
     qa.ready = true;
     qa.cam = [cam.camera.position.x, cam.camera.position.y, cam.camera.position.z, cam.camera.up.y, cam.camera.quaternion.x, cam.camera.quaternion.y, cam.camera.quaternion.z, cam.camera.quaternion.w, cam.camera.fov, cam.camera.projectionMatrix.elements[5], cam.camera.aspect, view.root.matrixWorld.elements[5], renderer.scene.matrixWorld.elements[5], cam.camera.near, cam.camera.far];
-    if (showHud && qa.frames % 6 === 0) {
+    if (!human && showHud && qa.frames % 6 === 0) {
       const st = m.stats;
       hud.textContent =
         `${m.teamName(0)} ${m.score[0]} – ${m.score[1]} ${m.teamName(1)}   ${c.minute}'${c.regulationOver ? ` +${Math.ceil(c.addedElapsed)} (${c.addedMinutes})` : ''}  H${c.half}\n` +
@@ -225,15 +197,9 @@ async function main(): Promise<void> {
         `${m.brains[0].formation.name} v ${m.brains[1].formation.name}  shots ${st[0].shots}-${st[1].shots}  fouls ${st[0].fouls}-${st[1].fouls}  off ${m.offsideCount[0]}-${m.offsideCount[1]}\n` +
         `${fps.toFixed(0)} fps  ${info.calls} draws  ${(info.triangles / 1000).toFixed(0)}k tris  ${quality}`;
     }
-    if (!capture) requestAnimationFrame(frame);
+    requestAnimationFrame(frame);
   };
-  if (capture) {
-    (window as unknown as Record<string, unknown>).__frame = () => {
-      frame(performance.now(), 1 / 30);
-      return m.world.time;
-    };
-    qa.ready = true;
-  } else requestAnimationFrame(frame);
+  requestAnimationFrame(frame);
 }
 
 function pickFormations(s: number): [string, string] {
@@ -274,22 +240,12 @@ function botReferee(engine: FootballEngine, queue: IncidentEvent[]): void {
     queue.splice(k, 1);
     if (i.type === 'goal') (i.suggestion.valid ? engine.commands.awardGoal(i.id) : engine.commands.disallowGoal(i.id)).ok;
     else if (i.type === 'ballOut') engine.commands.confirmRestart(i.id);
-    else if (i.type === 'foul' && badRef) engine.commands.dismiss(i.id);
     else if (i.type === 'foul') {
       engine.commands.penalise(i.id);
       if (i.suggestion.card) engine.commands.showCard(i.offenderId, i.suggestion.card, 'foul');
     } else if (i.type === 'offside') engine.commands.penalise(i.id);
     else if (i.type === 'handball') (i.likelyOffence ? engine.commands.penalise(i.id) : engine.commands.dismiss(i.id)).ok;
-    else if (i.type === 'dive') {
-      engine.commands.penalise(i.id);
-      engine.commands.showCard(i.playerId, 'yellow', 'simulation');
-    } else if (i.type === 'injury' && i.suggestion.stopPlay) engine.commands.penalise(i.id);
-    else if (i.type === 'confrontation') {
-      for (const k of i.suggestion.cards) engine.commands.showCard(k.playerId, k.card, 'violent conduct');
-      engine.commands.dismiss(i.id);
-    }
   }
-  if (m.phase === 'playing' || m.phase === 'awaitingDecision') engine.commands.setRefereePosition(m.officials.referee.x, m.officials.referee.z);
 }
 
 main().catch((e) => {

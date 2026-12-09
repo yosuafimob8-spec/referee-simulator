@@ -1,0 +1,41 @@
+name: Referee integration QA
+on:
+  push:
+    branches: [integration/referee-game]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Capture actual human-referee gameplay
+        run: |
+          mkdir -p qa/screenshots-v033-integrated
+          HUMAN_CAPTURE=1 node scripts/capture.mjs 'seed=7&mode=manual&bot=0&quality=low&raw=1&half=300&bench=1' qa/screenshots-v033-integrated/gameplay 12 834 375 1 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: referee-v033-integrated-screenshots
+          path: qa/screenshots-v033-integrated/
+      - name: Publish screenshot evidence on isolated QA branch
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c qa/screenshots-${GITHUB_RUN_ID}
+          git add -f qa/screenshots-v033-integrated/
+          git commit -m "Capture V0.3 human referee gameplay"
+          git push origin HEAD:refs/heads/qa/screenshots-${GITHUB_RUN_ID}
+      - run: npx vitest run tests/referee-integration.test.ts tests/engine-api.test.ts tests/referee-interaction.test.ts tests/referee-observation.test.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: referee-V033-INTEGRATED-web
+          path: dist/
+      - run: npm test
+      - run: cd packages/referee-engine && npm test
