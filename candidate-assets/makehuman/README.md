@@ -1,0 +1,5 @@
+# CC0 realistic footballer candidate — PES 6 visual target, not PES files
+Source: https://github.com/ArjunD717/Web-Based-Football-Game/tree/24f26bcd29d09d375867f1f9174e2d7bedf12dbb/assets
+License and asset specifications: https://github.com/ArjunD717/Web-Based-Football-Game/blob/24f26bcd29d09d375867f1f9174e2d7bedf12dbb/assets/README.md
+The source declares the fictional MakeHuman-derived footballer CC0 1.0. Match mesh: 7,385 triangles, 1.11 MB. Low LOD: 3,491 triangles, 924 KB. Both have 53 bones and 15 procedural clips. Original blob hashes preserved. Preview from upstream, not our game.
+Staged outside public/ for inspection; no change to current production renderer. Required: map MakeHuman pelvis/spine/calf bone names to Quaternius rig contract, retarget existing football motion clips, preserve body/kit variations, player numbers and props, validate skinning/foot planting, LOD and 22+3 characters on Android. No replacement by merely renaming GLB. Test rendering close-up and in gameplay. Existing model is not yet replaced. Preserve GPT UI and Claude simulation tuning.
