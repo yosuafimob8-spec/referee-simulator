@@ -166,6 +166,7 @@ export class IncidentReplayBuffer implements ReplayBufferApi {
       O[o + PF.Mood] = A[o + PF.Mood];
       O[o + PF.KickFoot] = A[o + PF.KickFoot];
       O[o + PF.TouchFoot] = A[o + PF.TouchFoot];
+      O[o + PF.HoldTarget] = A[o + PF.HoldTarget];
       if (A[o + PF.Anim] !== B[o + PF.Anim]) O[o + PF.AnimTime] = A[o + PF.AnimTime];
       // Facing wraps at ±π: take the short way round.
       let df = B[o + PF.Facing] - A[o + PF.Facing];

@@ -39,8 +39,8 @@ if (process.env.HUMAN_CAPTURE === '1') {
     const wheel=document.querySelector('.ref-v3 .wheel');
     return {build:document.querySelector('.ref-v3')?.dataset.build,wheelHidden:!!wheel&&getComputedStyle(wheel).display==='none',selects:document.querySelectorAll('.ref-v3 select').length,width:innerWidth,height:innerHeight};
   });
-  if(hud.build!=='V0.3-GPT'||!hud.wheelHidden||hud.selects!==0)throw Error('HUD failed: '+JSON.stringify(hud));
-  console.log('V0.3 HUD check: '+JSON.stringify(hud));
+  if(hud.build!=='V0.3-INTEGRATED'||!hud.wheelHidden||hud.selects!==0)throw Error('HUD failed: '+JSON.stringify(hud));
+  console.log('V0.3 integrated HUD check: '+JSON.stringify(hud));
   await page.screenshot({path:out+'-first-person.png'});
   await page.keyboard.press('c');
   await page.waitForFunction(()=>document.querySelector('.ref-v3 .camera')?.textContent==='Kamera 1P');
@@ -48,6 +48,7 @@ if (process.env.HUMAN_CAPTURE === '1') {
   await page.keyboard.press('c');
   await page.keyboard.press('Space');
   await page.waitForFunction(()=>{const el=document.querySelector('.ref-v3 .wheel');return el&&getComputedStyle(el).display!=='none';});
+  await page.waitForFunction(()=>window.__engineQA?.phase==='awaitingDecision');
   await page.screenshot({path:out+'-radial.png'});
   const choice=await page.evaluate(()=>{const b=[...document.querySelectorAll('.ref-v3 .slice')].find(x=>x.getAttribute('aria-label')==='Peluit keliru');if(!b)return false;b.click();return true;});
   if(!choice)throw Error('Wrong-whistle option missing');
@@ -63,8 +64,11 @@ if (process.env.HUMAN_CAPTURE === '1') await page.keyboard.up('w');
 const qa = (await page.evaluate(() => window.__engineQA)) ?? { frameMs: [], heapMB: [], errors: [] };
 const ft = qa.frameMs.slice(30).sort((a, b) => a - b);
 const pct = (p) => ft.length ? ft[Math.min(ft.length - 1, Math.floor(ft.length * p))] : 0;
-const summary = { query, frames: qa.frames, fpsAvg: ft.length ? 1000 / (ft.reduce((a, b) => a + b, 0) / ft.length) : 0, p50ms: pct(0.5), p95ms: pct(0.95), p99ms: pct(0.99),
-  heapFirstMB: qa.heapMB[0], heapLastMB: qa.heapMB[qa.heapMB.length - 1], heapMaxMB: Math.max(...qa.heapMB, 0), draws: qa.drawCalls, tris: qa.triangles, score: qa.score, cam: qa.cam, minute: qa.minute, phase: qa.phase, incidents: qa.incidents, errors: qa.errors, logs: logs.filter((l) => !l.startsWith('log:')).slice(0, 20) };
+const med = (a) => { const b = (a ?? []).slice(30).sort((x, y) => x - y); return b.length ? +b[Math.floor(b.length / 2)].toFixed(2) : 0; };
+const p95 = (a) => { const b = (a ?? []).slice(30).sort((x, y) => x - y); return b.length ? +b[Math.floor(b.length * 0.95)].toFixed(2) : 0; };
+const summary = { simMsMed: med(qa.simMs), simMsP95: p95(qa.simMs), viewMsMed: med(qa.viewMs), viewMsP95: p95(qa.viewMs), renderMsMed: med(qa.renderMs), query, frames: qa.frames, fpsAvg: ft.length ? 1000 / (ft.reduce((a, b) => a + b, 0) / ft.length) : 0, p50ms: pct(0.5), p95ms: pct(0.95), p99ms: pct(0.99),
+  heapFirstMB: qa.heapMB[0], heapLastMB: qa.heapMB[qa.heapMB.length - 1], gpuMem: [qa.gpuMem?.[0], qa.gpuMem?.[qa.gpuMem.length - 1]], heapSeries: qa.heapMB.filter((_, i) => i % 5 === 0).map((v) => +v.toFixed(1)), heapMaxMB: Math.max(...qa.heapMB, 0), draws: qa.drawCalls, tris: qa.triangles, score: qa.score, cam: qa.cam, minute: qa.minute, phase: qa.phase, incidents: qa.incidents, errors: qa.errors, logs: logs.filter((l) => !l.startsWith('log:')).slice(0, 20) };
 writeFileSync(`${out}.json`, JSON.stringify(summary, null, 1));
 console.log(JSON.stringify(summary));
+if(process.env.HUMAN_CAPTURE==='1'&&qa.errors?.length)throw Error('Browser errors: '+JSON.stringify(qa.errors));
 await browser.close(); server.close();

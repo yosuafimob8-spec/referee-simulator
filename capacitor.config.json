@@ -1,0 +1,6 @@
+{
+  "appId": "com.refereesimulator.app",
+  "appName": "Referee Simulator",
+  "webDir": "dist",
+  "android": { "backgroundColor": "#05091a" }
+}

@@ -17,7 +17,7 @@ import { Match } from './match';
  * frames, which lets it interpolate between fixed steps and play back replays
  * from a ring buffer with no access to live simulation objects.
  */
-export const P_STRIDE = 21;
+export const P_STRIDE = 22;
 /** Offsets of each per-player field within its P_STRIDE block of `Frame.players`. */
 export const PF = {
   X: 0,
@@ -43,11 +43,15 @@ export const PF = {
   ArmL: 18,
   ArmR: 19,
   ArmUp: 20,
+  /** Opponent being held (shirt pull / grapple) by this player, or −1. */
+  HoldTarget: 21,
 } as const;
 /** Bit flags in the {@link PF.Flags} slot: human-controlled, has the ball, sprinting. */
 export const FLAG_HUMAN = 1;
 export const FLAG_BALL = 2;
 export const FLAG_SPRINT = 4;
+/** Injured and staying down (Referee Simulator). */
+export const FLAG_INJURED = 8;
 
 /** One simulation step's snapshot: the ball, every player (P_STRIDE floats each) and the time. */
 export class Frame {
@@ -87,7 +91,7 @@ export class Frame {
       P[o + PF.Lean] = p.lean;
       P[o + PF.Mood] = p.mood;
       P[o + PF.DiveDir] = p.diveDir;
-      P[o + PF.Flags] = (p.humanControlled ? FLAG_HUMAN : 0) | (w.controllerId === p.id ? FLAG_BALL : 0) | (p.lastSprint ? FLAG_SPRINT : 0);
+      P[o + PF.Flags] = (p.humanControlled ? FLAG_HUMAN : 0) | (w.controllerId === p.id ? FLAG_BALL : 0) | (p.lastSprint ? FLAG_SPRINT : 0) | (p.injured ? FLAG_INJURED : 0);
       P[o + PF.VelX] = p.vel.x;
       P[o + PF.VelZ] = p.vel.z;
       P[o + PF.Gait] = p.gaitPhase;
@@ -98,6 +102,7 @@ export class Frame {
       P[o + PF.ArmL] = p.armL;
       P[o + PF.ArmR] = p.armR;
       P[o + PF.ArmUp] = p.armUp;
+      P[o + PF.HoldTarget] = p.holdingId;
     }
   }
 

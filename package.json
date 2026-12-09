@@ -11,12 +11,17 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "soak": "node scripts/run-soak.mjs",
-    "retarget": "node tools/retarget-gf.mjs"
+    "retarget": "node tools/retarget-gf.mjs",
+    "android:sync": "npm run build && npx cap sync android",
+    "android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug"
   },
   "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/core": "^7.6.11",
     "three": "0.187.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "^7.6.11",
     "@gltf-transform/core": "4.5.1",
     "@gltf-transform/extensions": "4.5.1",
     "@gltf-transform/functions": "4.5.1",

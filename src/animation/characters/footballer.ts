@@ -5,6 +5,10 @@
  * under the terms of the Eclipse Public License 2.0,
  * which is available at https://www.eclipse.org/legal/epl-2.0/.
  *
+ * Modified 2026 for Referee Simulator: football motion-capture clips (GameplayFootball, retargeted by
+ * tools/retarget-gf.mjs) for kicks, passes, headers, tackles, slides, falls, get-ups, throw-ins and keeper dives,
+ * timed so foot/head contact lands on the simulation's contact moment; arm posture from the simulation.
+ *
  * SPDX-License-Identifier: EPL-2.0
  */
 
@@ -77,6 +81,10 @@ export const OG = {
   Applaud: 11,
   HandsOnHips: 12,
   PointSky: 13,
+  Protest: 14,
+  Appeal: 15,
+  Innocent: 16,
+  Confront: 17,
   Whistle: 20,
   Point: 21,
   Indirect: 22,
@@ -125,6 +133,18 @@ interface ArmPose {
 /** Seconds for a gesture to blend in, and to blend out when it ends. Eased, so arms never snap. */
 const GESTURE_IN = 0.32;
 const GESTURE_OUT = 0.28;
+/**
+ * Clip time for an action clip whose contact (foot/head/hand on the ball) must land exactly on the
+ * simulation's contact moment `simContact` (s after the action started). The wind-up before contact plays
+ * up to `pre`× faster when the simulation's wind-up is shorter than the recording; after contact the clip
+ * plays at `post`× until it ends.
+ */
+export function contactClipTime(t: number, simContact: number, clipDur: number, contactFrac: number, pre = 2.2, post = 1): number {
+  const cc = contactFrac * clipDur;
+  const ct = t < simContact ? Math.max(0, cc - (simContact - t) * pre) : cc + (t - simContact) * post;
+  return Math.min(clipDur * 0.999, ct);
+}
+
 /** Smooth 0→1→ easing used for blends and strokes. */
 const ease = (u: number): number => {
   const x = u < 0 ? 0 : u > 1 ? 1 : u;
@@ -387,6 +407,24 @@ export class Footballer implements PlayerVisual {
 
   private loopOffset = 0;
 
+  /** True when the football motion-capture clips (anims_football.glb) are loaded. */
+  private get hasGF(): boolean {
+    return this.actions.has('gf_shot_R' as ClipName);
+  }
+
+  /** Drive a football clip at `clipTime` (s). Returns false when the clip is not loaded. */
+  private gf(name: string, clipTime: number, w = 1): boolean {
+    const a = this.actions.get(name as ClipName);
+    if (!a) return false;
+    a.time = clamp(clipTime, 0, a.getClip().duration * 0.999);
+    this.setTarget(name as ClipName, w);
+    return true;
+  }
+
+  private gfDur(name: string): number {
+    return this.actions.get(name as ClipName)?.getClip().duration ?? 1;
+  }
+
   // ------------------------------------------------------------------ per-frame
 
   /** Benchmark toggle: force the lowest LOD and hide hair/face (measures the cost of full models). */
@@ -423,8 +461,76 @@ export class Footballer implements PlayerVisual {
     // them again at 12/s (~190 ms to 90%) made the body visibly trail the motion. 20/s ≈ 115 ms.
     let rate = 20;
 
+    // Football motion capture (when loaded): kicks, headers, tackles, slides, falls, throw-ins, dives.
+    let handled = false;
+    if (this.hasGF) {
+      handled = true;
+      const foot = s.kickFoot > 0 ? 'L' : 'R';
+      const moving = s.speed > 5 ? '_sprint' : s.speed > 2 ? '_walk' : '';
+      switch (s.anim) {
+        case Anim.Kick:
+        case Anim.Pass: {
+          rate = 26;
+          const shot = s.anim === Anim.Kick;
+          const c = shot ? KICK_TIMING.shotContact : KICK_TIMING.passContact;
+          const name = `${shot ? 'gf_shot' : 'gf_pass'}${moving}_${foot}`;
+          const d = this.gfDur(name);
+          this.gf(name, contactClipTime(t, c, d, shot ? (moving === '_sprint' ? 0.33 : moving ? 0.32 : 0.5) : moving === '_sprint' ? 0.53 : moving ? 0.54 : 0.6));
+          break;
+        }
+        case Anim.Header: {
+          rate = 24;
+          const jump = s.y > 0.05 || t < 0.12;
+          const name = jump ? 'gf_header_jump' : 'gf_header';
+          this.gf(name, contactClipTime(t, 0.12, this.gfDur(name), 0.5, 2.4));
+          break;
+        }
+        case Anim.Tackle: {
+          rate = 28;
+          const name = s.speed > 4 ? `gf_tackle_reach_${foot}` : `gf_tackle_${foot}`;
+          this.gf(name, contactClipTime(t, 0.16, this.gfDur(name), name.includes('reach') ? 0.55 : 0.4, 1.6));
+          break;
+        }
+        case Anim.Slide: {
+          rate = 25;
+          // Sim: committed 0.04–0.62 s, ends at 1.0 s; the recording reaches the ball at 45 %.
+          this.gf(`gf_slide_${foot}`, contactClipTime(t, 0.3, this.gfDur('gf_slide_R'), 0.45, 1, 0.55));
+          break;
+        }
+        case Anim.Stumble: {
+          rate = 22;
+          this.gf('gf_trip_soft', (t / 0.5) * this.gfDur('gf_trip_soft'));
+          this.applyLoco(loco, 0.15);
+          break;
+        }
+        case Anim.Fallen: {
+          rate = 16;
+          // Knocked down: the tumble, a moment on the ground, then the recorded get-up (face down → up).
+          if (s.injured) this.gf('gf_trip_hard', Math.min(t / 0.72, 1) * this.gfDur('gf_trip_hard'));
+          else if (t < 0.72) this.gf('gf_trip_hard', (t / 0.72) * this.gfDur('gf_trip_hard'));
+          else if (t < 0.8) this.gf('gf_getup_front', 0);
+          else this.gf('gf_getup_front', ((t - 0.8) / 0.55) * this.gfDur('gf_getup_front'));
+          break;
+        }
+        case Anim.Throw: {
+          rate = 24;
+          this.gf(s.isGK ? 'gf_gk_throw' : 'gf_throwin', contactClipTime(t, 0.2, this.gfDur('gf_throwin'), 0.5, 1.4));
+          break;
+        }
+        case Anim.Dive: {
+          rate = 22;
+          const left = s.diveSide >= 0;
+          const high = s.y > 0.35;
+          const name = `${high ? 'gf_gk_dive_high' : 'gf_gk_dive'}_${left ? 'L' : 'R'}`;
+          this.gf(name, contactClipTime(t, 0.28, this.gfDur(name), 0.45, 1.3, 0.8));
+          break;
+        }
+        default:
+          handled = false;
+      }
+    }
     // Clip-driven actions follow simulation time exactly.
-    switch (s.anim) {
+    if (!handled) switch (s.anim) {
       case Anim.Slide: {
         rate = 25;
         const st = this.actions.get('Slide_Start')!,
@@ -609,7 +715,7 @@ export class Footballer implements PlayerVisual {
       this.rot(`calf_${side}`, X, -0.25 * bump);
     }
 
-    switch (s.anim) {
+    switch (this.hasGF && s.anim !== Anim.Skill ? -1 : s.anim) {
       case Anim.Kick:
       case Anim.Pass: {
         const shot = s.anim === Anim.Kick;
@@ -676,7 +782,7 @@ export class Footballer implements PlayerVisual {
 
     // Goalkeeper dive: roll the whole body about the forward axis around the hips.
     const diving = s.anim === Anim.Dive;
-    const rollTarget = diving ? -(s.diveSide >= 0 ? 1 : -1) * 1.35 * smoothstep(0, 0.28, t) * (1 - smoothstep(0.95, 1.15, t)) : 0;
+    const rollTarget = diving && !this.hasGF ? -(s.diveSide >= 0 ? 1 : -1) * 1.35 * smoothstep(0, 0.28, t) * (1 - smoothstep(0.95, 1.15, t)) : 0;
     this.roll += (rollTarget - this.roll) * (1 - Math.exp(-dt * (diving ? 18 : 8)));
     // Lean into speeding up, braking and turning (see lean.ts). Only while running: actions and
     // dives pose the whole body themselves.
@@ -691,7 +797,7 @@ export class Footballer implements PlayerVisual {
     this.pivot.position.x = PIVOT_HEIGHT * Math.sin(this.lean.roll);
     this.pivot.position.z = PIVOT_HEIGHT * Math.sin(this.lean.pitch);
     this.pivot.position.y = PIVOT_HEIGHT - Math.abs(this.roll) * 0.45 * (s.y <= 0.02 && diving && t > 0.3 ? 1 : 0.35);
-    if (diving) {
+    if (diving && !this.hasGF) {
       this.matricesDirty = true;
       const side = s.diveSide >= 0 ? 1 : -1;
       const reach = smoothstep(0, 0.25, t);
@@ -725,6 +831,26 @@ export class Footballer implements PlayerVisual {
       const w = 0.8 * this.gkSet;
       this.armPose('l', { hand: [0.42, -0.5, 0.72], elbow: [0.7, -1, 0] }, w);
       this.armPose('r', { hand: [0.42, -0.5, 0.72], elbow: [0.7, -1, 0] }, w);
+    }
+
+    // Holding an opponent: the near arm reaches for his shirt (the pull the referee has to spot).
+    if (s.holding && s.holdX !== undefined) {
+      const side = (s.holdX ?? 0) >= 0 ? 'l' : 'r';
+      const p = this.rootPoint(s.holdX ?? 0, s.holdY ?? 1.25, s.holdZ ?? 0.5);
+      vB.copy(p);
+      this.aim(`upperarm_${side}`, `lowerarm_${side}`, vB, 0.9);
+      this.aim(`lowerarm_${side}`, `hand_${side}`, vB, 0.8);
+      this.rot('spine_01', X, 0.12);
+    }
+
+    // Arm posture from the simulation (the same arms the handball detection uses): spread to block,
+    // raised in a jump. Not during recorded actions, which carry their own arm motion.
+    if (s.anim === Anim.Locomotion || s.anim === Anim.GkReady) {
+      const wl = clamp(((s.armL ?? 0) - 0.2) / 0.5, 0, 1),
+        wr = clamp(((s.armR ?? 0) - 0.2) / 0.5, 0, 1),
+        wu = clamp(((s.armUp ?? 0) - 0.15) / 0.5, 0, 1);
+      if (wl > 0.01) this.armPose('l', wu > wl ? { hand: [0.35, 0.92, 0.1], elbow: [1, 0.2, 0] } : { hand: [0.95, -0.05, 0.15], elbow: [0, -0.3, -1] }, 0.85 * Math.max(wl, wu));
+      if (wr > 0.01) this.armPose('r', wu > wr ? { hand: [0.35, 0.92, 0.1], elbow: [1, 0.2, 0] } : { hand: [0.95, -0.05, 0.15], elbow: [0, -0.3, -1] }, 0.85 * Math.max(wr, wu));
     }
 
     this.applyGesture(s);
@@ -882,6 +1008,37 @@ export class Footballer implements PlayerVisual {
     const px = s.pointX ?? 0,
       pz = s.pointZ ?? 1;
     switch (g) {
+      case OG.Protest: {
+        // Arms out, palms up, a shrug that repeats: "what was that?".
+        const k = still ? 0.5 : 0.5 + 0.5 * Math.sin((age + off) * 4.2);
+        this.armPose('l', { hand: [0.55 + 0.1 * k, -0.15 + 0.12 * k, 0.55], elbow: [0.6, -1, 0] }, w * 0.9);
+        this.armPose('r', { hand: [0.55 + 0.1 * k, -0.15 + 0.12 * k, 0.55], elbow: [0.6, -1, 0] }, w * 0.9);
+        this.rot('spine_02', X, 0.06 * w);
+        this.rot('neck_01', X, -0.1 * w);
+        break;
+      }
+      case OG.Appeal: {
+        // One arm straight up, asking for the decision.
+        this.armPose('r', { hand: [0.15, 0.97, 0.12], elbow: [1, 0, 0] }, w * 0.95);
+        this.rot('neck_01', X, -0.12 * w);
+        break;
+      }
+      case OG.Innocent: {
+        // Both hands up at shoulder height, palms out: "I never touched him".
+        this.armPose('l', { hand: [0.42, 0.42, 0.45], elbow: [0.9, -0.6, 0] }, w * 0.9);
+        this.armPose('r', { hand: [0.42, 0.42, 0.45], elbow: [0.9, -0.6, 0] }, w * 0.9);
+        this.rot('spine_02', X, -0.08 * w);
+        break;
+      }
+      case OG.Confront: {
+        // Chest out, arms forward and low, leaning in.
+        const k = still ? 0 : 0.5 + 0.5 * Math.sin((age + off) * 5.1);
+        this.armPose('l', { hand: [0.3, -0.2 + 0.1 * k, 0.75], elbow: [0.5, -1, -0.2] }, w * 0.85);
+        this.armPose('r', { hand: [0.3, -0.2 + 0.1 * (1 - k), 0.75], elbow: [0.5, -1, -0.2] }, w * 0.85);
+        this.rot('spine_02', X, 0.12 * w);
+        this.rot('neck_01', X, -0.1 * w);
+        break;
+      }
       case OG.ArmsUp: {
         const sway = still ? 0 : 0.035 * Math.sin((age + off) * 3.1);
         this.armPose('l', { hand: [0.28, 0.86 + sway, 0.18], elbow: [1, 0.1, -0.4] }, w * 0.9);

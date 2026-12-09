@@ -240,6 +240,17 @@ export interface PoseInput {
   /** Direction for pointing gestures, in the root frame (+z forward, +x the character's left). */
   pointX?: number;
   pointZ?: number;
+  /** Arm posture from the simulation (0..1): left / right spread, raised (Referee Simulator). */
+  armL?: number;
+  armR?: number;
+  armUp?: number;
+  /** Lying injured (no get-up). */
+  injured?: boolean;
+  /** Holding an opponent: his chest position in the root frame (+z forward, +x the character's left). */
+  holdX?: number;
+  holdY?: number;
+  holdZ?: number;
+  holding?: boolean;
   /** Optional reach target in model space (goalkeeper hands towards the ball). */
   reach: { x: number; y: number; z: number } | null;
 }

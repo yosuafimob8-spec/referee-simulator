@@ -36,6 +36,15 @@ export const Gesture = {
   HandsOnHips: 12,
   /** Both arms pointing to the sky. */
   PointSky: 13,
+  // Referee Simulator: reactions to incidents and decisions.
+  /** Arms out, palms up: "what was that?" (protest). */
+  Protest: 14,
+  /** One arm raised: appealing for a foul / offside / handball. */
+  Appeal: 15,
+  /** Both hands up at shoulder height, palms out: "I didn't touch him". */
+  Innocent: 16,
+  /** Squaring up: chest out, arms forward (confrontation). */
+  Confront: 17,
 } as const;
 export type Gesture = (typeof Gesture)[keyof typeof Gesture];
 

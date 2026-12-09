@@ -46,9 +46,13 @@ export interface WorldEvents {
   deflect: { playerId: number; speed: number };
   tackle: { tacklerId: number; victimId: number | null; won: boolean; slide: boolean };
   /** A foul, with the physical facts of the challenge (the match's rules engine judges severity). */
-  foul: { offenderId: number; victimId: number; x: number; z: number; slide: boolean; fromBehind: number; tacklerSpeed: number; kind?: 'tackle' | 'slideTackle' | 'trip' | 'push' };
+  foul: { offenderId: number; victimId: number; x: number; z: number; slide: boolean; fromBehind: number; tacklerSpeed: number; kind?: 'tackle' | 'slideTackle' | 'trip' | 'push' | 'holding' };
   /** The ball struck a player's arm or hand (facts only; Match / the referee judge Law 12 handball). */
   handTouch: { playerId: number; arm: 'left' | 'right'; ballHeight: number; armExtension: number; ballSpeed: number; distanceFromKick: number; x: number; z: number };
+  /** Holding / shirt pull ended (facts: duration, how much it slowed the opponent, whether he went down). */
+  holding: { holderId: number; victimId: number; duration: number; slowdown: number; down: boolean; offBall: boolean; x: number; z: number };
+  /** A player went down with no opponent contact (simulation). */
+  dive: { playerId: number; nearestId: number; nearestDist: number; lastContactAgo: number; x: number; z: number };
   /** Two opponents' bodies came into contact (emitted once when the contact begins). */
   collision: { a: number; b: number; impulse: number; x: number; z: number; ballNearby: boolean; down: number | null };
   /** Any contact with the ball by a player (dribble touches, kicks, tackles, saves). Used by offside and second-touch rules. */
@@ -71,6 +75,8 @@ export interface LastKick {
 
 const predBuf = new Float32Array(3 * 200);
 const armA = new Vec3();
+/** Speed of the victim when a hold started (for the slowdown fact). */
+const holdMeta: Array<{ speed0: number; offBall: boolean }> = [];
 const armB = new Vec3();
 
 /** Chance that a missed standing tackle catches the carrier's leg (plus more from behind). */
@@ -168,6 +174,10 @@ export class World {
     this.assistCarrier(commands);
     for (const p of this.players) p.move(commands[p.id], dt, this.controllerId === p.id);
     this.updateArms(dt);
+    if (this.extendedContact) {
+      this.updateHolding(dt, commands);
+      this.maybeDive(dt);
+    }
     this.resolvePlayerCollisions();
     this.keepPlayersInBounds();
 
@@ -963,6 +973,7 @@ export class World {
             const legs = pointSegmentDistXZ(victim.pos.x, victim.pos.z, t.pos.x, t.pos.z, t.pos.x + fx * 1.05, t.pos.z + fz * 1.05);
             const facingDot = Math.cos(victim.facing) * fx + Math.sin(victim.facing) * fz;
             if (legs.dist < 0.5 && t.speed > 2.2 && this.rng.next() < TRIP_CHANCE + 0.25 * Math.max(0, facingDot)) {
+              victim.lastContactTime = t.lastContactTime = this.time;
               victim.setAnim(t.speed > 4.5 ? Anim.Fallen : Anim.Stumble, t.speed > 4.5 ? 1.3 : 0.5);
               victim.noControl = 0.6;
               if (this.controllerId === victim.id) this.controllerId = null;
@@ -1152,6 +1163,7 @@ export class World {
   private contactBegin(a: Player, b: Player, nx: number, nz: number, k: number): void {
     const was = this.contactPairs[k];
     this.contactPairs[k] = 2;
+    a.lastContactTime = b.lastContactTime = this.time;
     if (was > 0) return;
     // Closing speed along the normal (a → b).
     const closing = (a.vel.x - b.vel.x) * nx + (a.vel.z - b.vel.z) * nz;
@@ -1174,7 +1186,7 @@ export class World {
     if (this.extendedContact && closing > CHARGE_SPEED && !exempt(target) && !exempt(charger) && fromBehind > -0.2) {
       // Hard contact: the target loses balance. A shoulder-to-shoulder challenge for the ball at moderate
       // speed is fair (no foul); a charge into the back, or a reckless one, is a push / charge (Law 12.1).
-      const p = clamp((closing - CHARGE_SPEED) / 6 + Math.max(0, fromBehind) * 0.2, 0, 0.6);
+      const p = clamp((closing - CHARGE_SPEED) / 8 + Math.max(0, fromBehind) * 0.15, 0, 0.5);
       if (this.rng.next() < p) {
         down = target.id;
         const hard = closing > CHARGE_SPEED + 2;
@@ -1182,7 +1194,7 @@ export class World {
         target.vel.scale(hard ? 0.35 : 0.6);
         target.noControl = hard ? 0.9 : 0.4;
         if (this.controllerId === target.id) this.controllerId = null;
-        const foul = fromBehind > 0.5 || closing > CHARGE_SPEED + 3 || !ballNearby;
+        const foul = fromBehind > 0.6 || closing > CHARGE_SPEED + 3.5 || (!ballNearby && closing > CHARGE_SPEED + 1);
         if (foul)
           this.events.emit('foul', {
             offenderId: charger.id,
@@ -1328,6 +1340,128 @@ export class World {
         return;
       }
     }
+  }
+
+  /**
+   * Holding and shirt pulls (Law 12.2 holding an opponent). A beaten defender close behind or beside a
+   * forward-moving opponent may grab him; while held the opponent is slowed (and sometimes pulled down)
+   * and the holder is dragged along with an arm out — the animation shows the arm reaching the victim.
+   * Off the ball the same happens in the box while a cross or lofted ball is in the air.
+   */
+  private updateHolding(dt: number, commands: PlayerCommand[]): void {
+    const ball = this.ball;
+    for (const p of this.players) p.heldBy = -1;
+    const crossInAir = !!this.lastKick && (this.lastKick.kind === 'lob' || this.lastKick.kind === 'clear') && ball.pos.y > 1.2 && ball.heldBy === null;
+    for (const d of this.players) {
+      if (d.sentOff || d.isGK || d.anim === Anim.Fallen || d.anim === Anim.Slide) {
+        if (d.holdingId >= 0) this.releaseHold(d, false);
+        continue;
+      }
+      if (d.holdingId >= 0) {
+        const v = this.players[d.holdingId];
+        d.holdLeft -= dt;
+        const dx = v.pos.x - d.pos.x,
+          dz = v.pos.z - d.pos.z;
+        const dist = hyp(dx, dz);
+        if (d.holdLeft <= 0 || dist > 1.5 || v.anim === Anim.Fallen) {
+          this.releaseHold(d, false);
+          continue;
+        }
+        v.heldBy = d.id;
+        // The victim is slowed; the holder is towed along, facing him, arm out.
+        const drag = 1 - Math.exp(-3.2 * dt);
+        v.vel.x -= v.vel.x * drag;
+        v.vel.z -= v.vel.z * drag;
+        d.vel.x += (v.vel.x - d.vel.x) * 0.5;
+        d.vel.z += (v.vel.z - d.vel.z) * 0.5;
+        d.facing = Math.atan2(dz, dx);
+        if (this.controllerId === v.id) v.noControl = Math.max(v.noControl, 0.05);
+        // A long or strong pull brings him down.
+        if (this.time - d.holdStart > 0.6 && this.rng.next() < dt * 0.9 * d.aggression) {
+          v.setAnim(Anim.Fallen, 1.3);
+          v.vel.scale(0.4);
+          if (this.controllerId === v.id) this.controllerId = null;
+          this.releaseHold(d, true);
+        }
+        continue;
+      }
+      // Start a hold?
+      if (d.anim !== Anim.Locomotion || commands[d.id]?.tackle) continue;
+      const goalX = (-this.attackDir(d.team) * this.pitch.length) / 2;
+      for (const v of this.players) {
+        if (v.team === d.team || v.sentOff || v.isGK || v.heldBy >= 0 || v.anim !== Anim.Locomotion) continue;
+        const dx = v.pos.x - d.pos.x,
+          dz = v.pos.z - d.pos.z;
+        const dist = hyp(dx, dz);
+        if (dist > 1.15 || dist < 0.3) continue;
+        const inBox = this.inPenaltyArea(v.pos.x, v.pos.z, d.team);
+        const offBall = crossInAir && inBox && this.controllerId !== v.id;
+        // Beaten: the opponent is between the defender and the goal, moving towards it, faster.
+        const towardsGoal = (goalX - v.pos.x) * v.vel.x + -v.pos.z * v.vel.z > 0;
+        const beaten = (goalX - d.pos.x) * (v.pos.x - d.pos.x) > 0 && towardsGoal && v.speed > d.speed * 0.9 && v.speed > 3;
+        const onBall = this.controllerId === v.id || hyp(ball.pos.x - v.pos.x, ball.pos.z - v.pos.z) < 3;
+        let rate = 0;
+        if (beaten && onBall) rate = (0.6 + 1.4 * d.aggression) * (inBox ? 0.25 : 1); // cynical pull on a break (rarer in the box)
+        else if (offBall) rate = 0.1 + 0.35 * d.aggression; // grappling at a cross
+        if (rate <= 0 || this.rng.next() > rate * dt) continue;
+        d.holdingId = v.id;
+        d.holdStart = this.time;
+        d.holdLeft = 0.35 + this.rng.next() * 0.9;
+        d.armL = Math.max(d.armL, 0.6);
+        holdMeta[d.id] = { speed0: v.speed, offBall };
+        break;
+      }
+    }
+  }
+
+  private releaseHold(d: Player, down: boolean): void {
+    const v = this.players[d.holdingId];
+    const meta = holdMeta[d.id] ?? { speed0: v?.speed ?? 0, offBall: false };
+    const duration = this.time - d.holdStart;
+    d.holdingId = -1;
+    d.holdLeft = 0;
+    if (!v) return;
+    this.events.emit('holding', {
+      holderId: d.id,
+      victimId: v.id,
+      duration,
+      slowdown: Math.max(0, meta.speed0 - v.speed),
+      down,
+      offBall: meta.offBall,
+      x: v.pos.x,
+      z: v.pos.z,
+    });
+  }
+
+  /**
+   * Simulation (diving, Law 12.3): a carrier near the opponents' box with a defender closing in may go
+   * down although nobody touched him. Real players differ greatly (`diver`). The facts (no contact, how
+   * close the nearest opponent came) are reported; the referee has to see it.
+   */
+  private maybeDive(dt: number): void {
+    const c = this.controller;
+    if (!c || c.isGK || c.anim !== Anim.Locomotion || c.diver < 0.25) return;
+    const goalX = (this.attackDir(c.team) * this.pitch.length) / 2;
+    if (hyp(goalX - c.pos.x, c.pos.z) > 34) return;
+    let nearest: Player | null = null,
+      nd = Infinity;
+    for (const o of this.players) {
+      if (o.team === c.team || o.sentOff || o.isGK) continue;
+      const d = hyp(o.pos.x - c.pos.x, o.pos.z - c.pos.z);
+      if (d < nd) {
+        nd = d;
+        nearest = o;
+      }
+    }
+    if (!nearest || nd > 2.2 || nd < 0.7) return; // a challenge is coming, but no contact yet
+    const closing = ((c.pos.x - nearest.pos.x) * nearest.vel.x + (c.pos.z - nearest.pos.z) * nearest.vel.z) / Math.max(nd, 1e-3);
+    if (closing < 0.3) return;
+    if (this.rng.next() > dt * 2.2 * (c.diver - 0.2)) return;
+    c.setAnim(Anim.Fallen, 1.3);
+    c.vel.scale(0.5);
+    this.controllerId = null;
+    c.noControl = 0.8;
+    this.events.emit('dive', { playerId: c.id, nearestId: nearest.id, nearestDist: nd, lastContactAgo: this.time - c.lastContactTime, x: c.pos.x, z: c.pos.z });
   }
 
   private keepPlayersInBounds(): void {

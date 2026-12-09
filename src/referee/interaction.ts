@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: EPL-2.0
 import type { IncidentEvent, PlayerState, TeamSide, Vec3Like } from '../shared/footballApi';
-export type Offence='foul'|'offside'|'handball';
+export type Offence='foul'|'offside'|'handball'|'dive'|'injury'|'confrontation';
 export function aimedPlayer(players:readonly PlayerState[],origin:Vec3Like,dir:Vec3Like,maxDistance=26):PlayerState|undefined{
  let best:PlayerState|undefined,score=Infinity;
  const n=Math.hypot(dir.x,dir.z)||1;
@@ -9,11 +9,12 @@ export function aimedPlayer(players:readonly PlayerState[],origin:Vec3Like,dir:V
 }
 export function incidentPlayer(i:IncidentEvent):number|null{
  if(i.type==='foul')return i.offenderId;
- if(i.type==='offside'||i.type==='handball')return i.playerId;
+ if(i.type==='offside'||i.type==='handball'||i.type==='dive'||i.type==='injury')return i.playerId;
+ if(i.type==='confrontation')return i.instigatorId;
  return null;
 }
 export function chooseIncident(incidents:readonly IncidentEvent[],kind:Offence|undefined,playerId:number|null,at:{x:number;z:number},now:number):IncidentEvent|undefined{
- return incidents.filter(i=>(i.status==='open'||i.status==='advantage')&&(i.type==='foul'||i.type==='offside'||i.type==='handball')&&(!kind||i.type===kind)&&now-i.time<=8.01&&now>=i.time&&(playerId===null||incidentPlayer(i)===playerId)&&Math.hypot(i.at.x-at.x,i.at.z-at.z)<=35).sort((a,b)=>b.time-a.time)[0];
+ return incidents.filter(i=>(i.status==='open'||i.status==='advantage')&&(i.type==='foul'||i.type==='offside'||i.type==='handball'||i.type==='dive'||i.type==='injury'||i.type==='confrontation')&&(!kind||i.type===kind)&&now-i.time<=8.01&&now>=i.time&&(playerId===null||incidentPlayer(i)===playerId)&&Math.hypot(i.at.x-at.x,i.at.z-at.z)<=35).sort((a,b)=>b.time-a.time)[0];
 }
 export const opposite=(t:TeamSide):TeamSide=>t===0?1:0;
 export const clampPitch=(v:number,half:number)=>Math.max(-half+0.6,Math.min(half-0.6,v));

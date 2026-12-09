@@ -24,13 +24,13 @@ import { NATIONS } from '../../football/nations';
 import type { IncidentEvent } from '../../shared/footballApi';
 import type { Quality } from '../../shared/settings';
 
-const q = new URLSearchParams(location.search);
+const q = new URLSearchParams(location.search || location.hash.slice(1));
 const num = (k: string, d: number) => (q.has(k) ? Number(q.get(k)) : d);
 const seed = num('seed', Math.floor(Math.random() * 100000));
 const human = !q.has('mode') || (q.get('mode') === 'manual' && q.get('bot') === '0');
 const mode = human || q.get('mode') === 'manual' ? 'manual' : 'auto';
 const half = num('half', 300);
-const quality = (q.get('quality') as Quality) || 'medium';
+const quality = (q.get('quality') as Quality) || (matchMedia('(pointer: coarse)').matches ? 'low' : 'medium');
 const tod = (q.get('tod') as TimeOfDay) || 'day';
 const speed = num('speed', 1);
 const bot = !human && q.get('bot') !== '0';
@@ -129,7 +129,7 @@ async function main(): Promise<void> {
     last = now;
     try {
       referee?.beforeStep();
-      const alpha = referee?.paused ? 1 : engine.update(dt * speed);
+      const alpha = referee?.simulationPaused ? 1 : engine.update(dt * speed);
       if (mode === 'manual' && bot) botReferee(engine, queue);
       const reviewFrame = referee?.reviewFrame(dt);
       const prev = reviewFrame ?? engine.prevFrame;

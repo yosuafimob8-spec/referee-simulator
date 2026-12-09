@@ -54,6 +54,33 @@ interface Memory {
  * forwards gamble on the line and are sometimes caught a few centimetres to a metre or two off; without
  * this the AI held a perfect line and never produced an offside for the referee to judge.
  */
+/**
+ * Referee Simulator: how a team likes to play (11v11). Teams differ, so matches differ: a direct long-ball
+ * side, a crossing side, a patient possession side that shoots from range, a high-pressing side…
+ */
+export interface TeamStyle {
+  name: string;
+  /** Extra appeal of shooting (utility). */
+  shoot: number;
+  /** Extra appeal of crosses from wide areas. */
+  cross: number;
+  /** Extra appeal of long balls over the top / to runners. */
+  long: number;
+  /** Multiplier on forward progress for passes. */
+  direct: number;
+  /** How quickly patience runs out (1 = normal). */
+  impatience: number;
+  /** Pressing intensity offset (−0.2 … +0.25). */
+  press: number;
+}
+export const TEAM_STYLES: TeamStyle[] = [
+  { name: 'balanced', shoot: 0.1, cross: 0.1, long: 0.05, direct: 1.6, impatience: 1.2, press: 0 },
+  { name: 'direct', shoot: 0.14, cross: 0.08, long: 0.25, direct: 2.0, impatience: 1.6, press: 0.1 },
+  { name: 'wing play', shoot: 0.08, cross: 0.3, long: 0.05, direct: 1.6, impatience: 1.3, press: 0 },
+  { name: 'possession', shoot: 0.16, cross: 0.05, long: -0.05, direct: 1.3, impatience: 0.9, press: 0.15 },
+  { name: 'counter', shoot: 0.12, cross: 0.12, long: 0.2, direct: 1.9, impatience: 1.4, press: -0.15 },
+];
+
 /** Weight on forward progress for passes in 11v11 (1 = Open Clutch XI). */
 export const DIRECTNESS = 1.6;
 /** Extra appeal of a pass to a forward who is (unknowingly) in an offside position. */
@@ -61,7 +88,7 @@ export const OFFSIDE_MISREAD = 0.3;
 /** Marking distance multiplier in 11v11. */
 export const MARK_LOOSENESS = 1.8;
 
-export const LINE_MISREAD = { mean: 0.85, sd: 1.0, min: -1.2, max: 2.8 } as const;
+export const LINE_MISREAD = { mean: 1.0, sd: 1.0, min: -1.2, max: 3 } as const;
 
 /** A candidate action with its utility and the factors behind it (for the dev overlay / audit). */
 type Option = { utility: number; label: string; kick?: KickRequest; dribble?: { x: number; z: number }; hold?: boolean; why?: string };
@@ -100,6 +127,9 @@ export class TeamBrain {
   private supporters = new Set<number>();
   private homeTmp = { x: 0, z: 0 };
   private transitionTimer = 0;
+
+  /** Referee Simulator team style (11v11 Standard only; see TEAM_STYLES). */
+  style: TeamStyle = TEAM_STYLES[0];
 
   constructor(
     readonly team: TeamId,
@@ -258,7 +288,7 @@ export class TeamBrain {
       const humanT = humanOnTeam ? sit.interceptTime[humanOnTeam.id] : Infinity;
       const dir = world.attackDir(team);
       const ballInOwnHalf = ball.pos.x * dir < world.pitch.length * 0.1;
-      const pressHeight = this.profile.press > 0.6 || ballInOwnHalf;
+      const pressHeight = this.profile.press + (world.extendedContact ? this.style.press : 0) > 0.6 || ballInOwnHalf;
       if (ranked.length && (!humanOnTeam || sit.interceptTime[ranked[0].id] < humanT - 1.0)) {
         if (pressHeight || sit.interceptTime[ranked[0].id] < 1.2) presser = ranked.shift() ?? null;
       }
@@ -450,7 +480,12 @@ export class TeamBrain {
         p.facing = Math.atan2(ball.pos.z - p.pos.z, ball.pos.x - p.pos.x);
         const inOwnBox = world.inPenaltyArea(p.pos.x, p.pos.z, this.team);
         const behind = Math.cos(carrier.facing) * Math.cos(p.facing) + Math.sin(carrier.facing) * Math.sin(p.facing) > 0.4;
-        const slide = !inOwnBox && behind && carrier.speed > 5.5 && exposure > 0.5 && world.rng.chance(0.3 * this.profile.tackle);
+        // Referee Simulator (11v11): sliding challenges also come from the side on a carrier running at pace,
+        // more readily from aggressive defenders — clean ones win the ball, mistimed ones are reckless fouls.
+        const side = Math.abs(Math.cos(carrier.facing) * Math.cos(p.facing) + Math.sin(carrier.facing) * Math.sin(p.facing)) < 0.5;
+        const slide = world.extendedContact
+          ? !inOwnBox && (behind || side) && carrier.speed > 4 && world.rng.chance(0.15 + 0.4 * p.aggression)
+          : !inOwnBox && behind && carrier.speed > 5.5 && exposure > 0.5 && world.rng.chance(0.3 * this.profile.tackle);
         cmd.tackle = slide ? 'slide' : 'stand';
         m.tackleCooldown = 1.3 - this.profile.tackle * 0.5;
       }
@@ -778,13 +813,20 @@ export class TeamBrain {
     const belowThresholdShot = elevenASide && shot.distance < (rs ? 25 : 21) ? (rs ? 0.02 : -0.03) : -0.12;
     // no hopeful punts — a shot needs a real chance (and long range costs extra).
     const longRange = Math.max(0, shot.distance - (rs ? 24 : 22)) * 0.025;
-    if (!p.isGK && shot.quality > Math.max(prof.shotThreshold * (rs ? 0.4 : 0.5), 0.06) && shot.distance < (rs ? 30 : 27)) {
+    if (!p.isGK && (rs ? true : shot.quality > Math.max(prof.shotThreshold * 0.5, 0.06)) && shot.distance < (rs ? 35 : 27)) {
       const goalX = dir * L2;
       const power = clamp(0.5 + shot.distance / 34, 0.5, 0.9);
       const curl = shot.distance > 12 && rng.chance(0.4) ? Math.sign(shot.aimZ) * dir * 0.6 : 0;
       options.push({
         label: 'shoot',
-        utility: shot.quality * 1.8 + (shot.quality > prof.shotThreshold ? 0.34 : belowThresholdShot) + m.patience * 0.05 - longRange + noise(),
+        utility: (() => {
+          const base = shot.quality * 1.8 + (shot.quality > prof.shotThreshold ? 0.34 : belowThresholdShot) + m.patience * (rs ? 0.1 : 0.05) - longRange;
+          if (!rs) return base + noise();
+          // 11v11: a clear sight of goal is taken, and when the way forward is closed a strike from distance
+          // is a real option too (about a third of real shots come from outside the area).
+          const longShot = 0.24 + m.patience * 0.12 - Math.max(0, shot.distance - 22) * 0.025;
+          return Math.max(base + (shot.distance < 20 ? 0.12 : 0), longShot) + this.style.shoot + noise();
+        })(),
         why: ex ? `quality ${f2(shot.quality)} (threshold ${f2(prof.shotThreshold)}), ${shot.distance.toFixed(0)} m` : undefined,
         kick: {
           kind: 'shot',
@@ -833,8 +875,10 @@ export class TeamBrain {
       const sure = ev.success * ev.success;
       // Referee Simulator: 11v11 teams play forward more readily (Open Clutch XI's 11v11 recycled the ball
       // in its own half and rarely reached the final third — few shots, no offside situations).
-      const direct = world.extendedContact && gain > 0 ? DIRECTNESS : 1;
-      let u = sure * (0.3 + gain * (3.0 * direct + m.patience * 0.8)) - (1 - ev.success) * lossCost + noise();
+      const direct = world.extendedContact && gain > 0 ? this.style.direct : 1;
+      // Recycling sideways/backwards gets less attractive as patience runs out (no endless circulation).
+      const recycle = world.extendedContact && gain <= 0.01 ? m.patience * 0.06 : 0;
+      let u = sure * (0.3 + gain * (3.0 * direct + m.patience * 0.8)) - (1 - ev.success) * lossCost - recycle + noise();
       if (underPressure) u += 0.12;
       if (t.id === ctx.humanId) u += 0.08; // AI teammates like involving the human
       // Referee Simulator: a passer can't judge the offside line exactly — a forward who has drifted just
@@ -843,15 +887,16 @@ export class TeamBrain {
       // Referee Simulator: the ball over the top for a forward on the shoulder of the last defender. The
       // passer judges the line by eye, so a forward who has drifted just beyond it gets the ball too —
       // the most common source of offside in real matches.
-      if (world.extendedContact && t.role === 'FWD' && dist > 12 && (t.pos.x - p.pos.x) * dir > 6) {
+      if (world.extendedContact && t.role === 'FWD' && dist > 12 && dist < 38 && (t.pos.x - p.pos.x) * dir > 6) {
         const lineD = lastDefenderX(world, this.team) * dir;
         const depth = t.pos.x * dir - lineD;
         if (depth > -2.5 && depth < 3 && t.pos.x * dir < L2 - 8) {
-          const rx = clamp(t.pos.x + dir * 7, -L2 + 4, L2 - 4),
+          const rx = clamp(t.pos.x + dir * 4, -L2 + 4, L2 - 4),
             rz = clamp(t.pos.z * 0.9, -W2 + 3, W2 - 3);
           const evL = evaluatePass(world, p, t, rx, rz, prof.reaction * 0.8, true);
           let uL = evL.success * (0.35 + (evL.value - here) * 3.0) - (1 - evL.success) * lossCost * 0.8 + noise();
-          if (depth > 0) uL += OFFSIDE_MISREAD * 0.5;
+          if (depth > 0) uL += OFFSIDE_MISREAD;
+          uL += this.style.long;
           options.push({
             label: 'over the top',
             utility: uL,
@@ -875,7 +920,7 @@ export class TeamBrain {
         const ev2 = evaluatePass(world, p, t, rx, rz, prof.reaction * 0.8);
         let u2 = ev2.success * ev2.success * (0.42 + (ev2.value - here) * 3.4) - (1 - ev2.success) * lossCost + noise();
         // Referee Simulator: carriers look for the runner (passers can't judge offside exactly either).
-        if (world.extendedContact && this.memory(t).runTimer > 0) u2 += 0.35 + 0.2 * ev2.success;
+        if (world.extendedContact && this.memory(t).runTimer > 0) u2 += 0.35 + 0.2 * ev2.success + this.style.long;
         options.push({
           label: 'through',
           utility: u2,
@@ -899,10 +944,10 @@ export class TeamBrain {
         const ev3 = evaluatePass(world, p, t, cx, cz, prof.reaction, true);
         // measured 0 of 10 crosses reaching a team-mate — only cross with a real chance. In 11v11, with
         // runners attacking the near post, spot and far post, a cross at even odds is a good option.
-        if (ev3.success > (elevenASide ? 0.35 : 0.5))
+        if (ev3.success > (elevenASide ? (world.extendedContact ? 0.08 : 0.35) : 0.5))
           options.push({
             label: 'cross',
-            utility: ev3.success * (elevenASide ? 0.8 : 0.65) + noise(),
+            utility: ev3.success * (elevenASide ? 0.8 : 0.65) + (world.extendedContact ? 0.12 + this.style.cross + m.patience * 0.08 : 0) + noise(),
             why: ex ? `to #${t.id} in the box: success ${f2(ev3.success)}` : undefined,
             kick: {
               kind: 'lob',
@@ -930,7 +975,11 @@ export class TeamBrain {
       const gain = positionValue(world, this.team, sx, sz) - here;
       // Dribbling while closely pressed risks losing the ball.
       const pressPenalty = pressure < 3.5 ? (3.5 - pressure) * 0.18 : 0;
-      const u = gain * (4.0 + m.patience) + Math.min(space, 6) * 0.035 - (space < 2 ? 0.35 : 0) + 0.06 - pressPenalty + noise();
+      // Referee Simulator: in the final third, endless dribbling across the box gives way to a shot, cross or pass.
+      const stale = world.extendedContact && (ball.pos.x * dir) / L2 > 0.4 ? m.patience * 0.08 : 0;
+      // …and carriers attack the goal rather than drifting along the box edge.
+      const inward = world.extendedContact && (ball.pos.x * dir) / L2 > 0.3 ? (Math.cos(ang - goalAng) - 0.5) * 0.08 : 0;
+      const u = gain * (4.0 + m.patience) + Math.min(space, 6) * 0.035 - (space < 2 ? 0.35 : 0) + 0.06 - pressPenalty - stale + inward + noise();
       if (!bestDrib || u > bestDrib.utility)
         bestDrib = {
           label: 'dribble',
@@ -954,7 +1003,8 @@ export class TeamBrain {
           break;
         }
       }
-      options.push({ label: 'hold', utility: 0.08 + (blocked ? 0.14 : 0) - (pressure < 1.4 ? 0.1 : 0) - m.patience * 0.12 + noise() * 0.5, hold: true });
+      const finalThird = world.extendedContact && (ball.pos.x * dir) / L2 > 0.4 ? 0.12 : 0;
+      options.push({ label: 'hold', utility: 0.08 + (blocked ? 0.14 : 0) - (pressure < 1.4 ? 0.1 : 0) - m.patience * 0.12 - finalThird + noise() * 0.5, hold: true });
     }
     // 4. Clearance: keepers always may; outfielders under heavy pressure deep in our own half. Aimed at
     // the least contested landing spot (or into touch), never just "up the middle".
@@ -1000,7 +1050,7 @@ export class TeamBrain {
       cmd.move.set(best.kick.dir.x, best.kick.dir.z).normalize().scale(0.3);
     } else if (best.hold) {
       m.holdTimer = 0.9;
-      m.patience += 0.5;
+      m.patience += 0.5 * (world.extendedContact ? this.style.impatience : 1);
       this.steerDribble(p, world, cmd, m);
     } else if (best.dribble) {
       m.holdTimer = 0;

@@ -27,6 +27,7 @@ import type {
   CommandResult,
   EngineNotifications,
   IncidentEvent,
+  IncidentEvidence,
   MatchClock,
   MatchPhase,
   MatchState,
@@ -165,10 +166,11 @@ export class FootballEngine {
     const m = this.match;
     const e = this.events;
     m.events.on('incident', (i) => {
-      if (i.type === 'foul' || i.type === 'offside' || i.type === 'handball' || i.type === 'goal') this.replay.pin(i.id, i.replayWindow.from, i.replayWindow.to);
+      if (i.type === 'foul' || i.type === 'offside' || i.type === 'handball' || i.type === 'goal' || i.type === 'dive' || i.type === 'confrontation') this.replay.pin(i.id, i.replayWindow.from, i.replayWindow.to);
       e.emit('incident', i);
     });
     m.events.on('incidentResolved', (i) => e.emit('incidentResolved', i));
+    m.events.on('reaction', (r) => e.emit('reaction', r));
     m.events.on('phase', (p) => e.emit('phase', { phase: apiPhase(p.phase), prev: apiPhase(p.prev) }));
     m.events.on('regulationOver', (r) => e.emit('regulationOver', r));
     m.events.on('periodDue', (r) => e.emit('periodDue', r));
@@ -191,6 +193,8 @@ export class FootballEngine {
     const wrap = (r: { ok: boolean; reason?: string }): CommandResult => r;
     return {
       whistleKickoff: () => wrap(m.refWhistleKickoff()),
+      whistle: () => wrap(m.refWhistle()),
+      setRefereePosition: (x: number, z: number) => wrap(m.refSetRefereePosition(x, z)),
       penalise: (id: number, override?: Partial<RestartDecision>) => wrap(m.refPenalise(id, override)),
       playAdvantage: (id: number) => wrap(m.refPlayAdvantage(id)),
       dismiss: (id: number) => wrap(m.refDismiss(id)),
@@ -323,6 +327,51 @@ export class FootballEngine {
         penaltySpot: p.penaltySpot,
       },
     };
+  }
+
+  /**
+   * What the player-referee may see about an incident: who, where, when, the replay window — never the
+   * engine's reading (suggestion, likelyOffence, severity, contact). Use `incidents()` only to score decisions.
+   */
+  evidence(id: number): IncidentEvidence | null {
+    const i = this.match.findIncident(id);
+    if (!i) return null;
+    const ids: number[] = [];
+    switch (i.type) {
+      case 'foul':
+        ids.push(i.offenderId);
+        if (i.victimId !== null) ids.push(i.victimId);
+        break;
+      case 'offside':
+        ids.push(i.playerId);
+        if (i.passerId !== null) ids.push(i.passerId);
+        break;
+      case 'handball':
+      case 'dive':
+        ids.push(i.playerId);
+        if (i.type === 'dive') ids.push(i.facts.nearestId);
+        break;
+      case 'injury':
+        ids.push(i.playerId);
+        break;
+      case 'collision':
+        ids.push(i.playerA, i.playerB);
+        break;
+      case 'goal':
+        if (i.scorerId !== null) ids.push(i.scorerId);
+        break;
+      case 'ballOut':
+        if (i.lastTouchPlayer !== null) ids.push(i.lastTouchPlayer);
+        break;
+      case 'confrontation':
+        ids.push(...i.playerIds);
+        break;
+      default:
+        break;
+    }
+    // Shuffle-free but order-neutral: sorted ids, so the order doesn't reveal the offender.
+    ids.sort((a, b) => a - b);
+    return { id: i.id, type: i.type, time: i.time, minute: i.minute, half: i.half, at: { ...i.at }, replayWindow: { ...i.replayWindow }, playerIds: ids };
   }
 
   /** Every incident detected so far (decided or not), oldest first. */

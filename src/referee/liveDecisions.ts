@@ -4,7 +4,7 @@ export type Call = 'dismiss'|'penalise'|'advantage'|'goal'|'noGoal'|'restart';
 export type Selection = {call:Call;restart:RestartDecision;card:CardColor|null;playerId:number|null};
 export function availableCalls(i:IncidentEvent):Call[]{
   if(i.type==='goal')return ['goal','noGoal'];
-  if(i.type==='ballOut')return ['restart'];
+  if(i.type==='ballOut'||i.type==='whistle')return ['restart'];
   if(i.type==='collision')return ['dismiss'];
   if(i.status==='advantage')return ['penalise','dismiss'];
   return i.type==='foul'||i.type==='handball'?['dismiss','penalise','advantage']:['dismiss','penalise'];
@@ -22,6 +22,10 @@ export function expected(i:IncidentEvent,s:Selection):boolean{
   if(i.type==='collision')return s.call==='dismiss';
   if(i.type==='offside')return s.call==='penalise'&&restart(i.suggestion.restart)&&s.card===null;
   if(i.type==='handball'&&!i.likelyOffence)return s.call==='dismiss'&&s.card===null;
+  if(i.type==='whistle')return s.call==='restart';
+  if(i.type==='injury')return i.suggestion.stopPlay?s.call==='penalise'&&s.restart.kind==='dropBall'&&s.card===null:s.call==='dismiss';
+  if(i.type==='dive')return s.call==='penalise'&&restart(i.suggestion.restart)&&s.card===i.suggestion.card&&s.playerId===i.playerId;
+  if(i.type==='confrontation'){const want=i.suggestion.cards;return s.call==='penalise'&&(want.length===0?s.card===null:want.some(c=>c.playerId===s.playerId&&c.card===s.card));}
   const offender=i.type==='foul'?i.offenderId:i.playerId;
   if(s.call==='advantage')return i.type==='foul'&&i.context.advantagePossible&&s.card===null;
   return s.call==='penalise'&&restart(i.suggestion.restart)&&s.card===i.suggestion.card&&(s.card===null||s.playerId===offender);

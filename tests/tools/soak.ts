@@ -16,6 +16,7 @@ export interface SoakResult {
   seed: number;
   mode: RefereeMode;
   formations: [string, string];
+  styles: [string, string];
   score: [number, number];
   halves: number;
   finished: boolean;
@@ -36,6 +37,11 @@ export interface SoakResult {
   handballs: number;
   handballOffences: number;
   collisions: number;
+  dives: number;
+  injuries: number;
+  confrontations: number;
+  violentConduct: number;
+  reactions: Record<string, number>;
   corners: number;
   throwIns: number;
   goalKicks: number;
@@ -71,6 +77,7 @@ export function runSoak(seed: number, mode: RefereeMode, halfLengthSeconds: numb
     seed,
     mode,
     formations: [m.brains[0].formation.name, m.brains[1].formation.name],
+    styles: [m.brains[0].style.name, m.brains[1].style.name],
     score: [0, 0],
     halves: 0,
     finished: false,
@@ -91,6 +98,11 @@ export function runSoak(seed: number, mode: RefereeMode, halfLengthSeconds: numb
     handballs: 0,
     handballOffences: 0,
     collisions: 0,
+    dives: 0,
+    injuries: 0,
+    confrontations: 0,
+    violentConduct: 0,
+    reactions: {},
     corners: 0,
     throwIns: 0,
     goalKicks: 0,
@@ -118,9 +130,24 @@ export function runSoak(seed: number, mode: RefereeMode, halfLengthSeconds: numb
       if (i.likelyOffence) r.handballOffences++;
     }
     if (i.type === 'collision') r.collisions++;
+    if (i.type === 'dive') r.dives++;
+    if (i.type === 'injury') r.injuries++;
     if (mode === 'manual') queue.push(i);
   });
   e.on('card', (c) => (c.card === 'yellow' ? r.yellow++ : r.red++));
+  e.on('reaction', (x) => (r.reactions[x.kind] = (r.reactions[x.kind] ?? 0) + 1));
+  m.events.on('incident', (i) => {
+    if (i.type === 'confrontation') {
+      r.confrontations++;
+      if (i.violent) r.violentConduct++;
+    }
+  });
+  e.on('incidentResolved', (i) => {
+    if (i.type === 'confrontation') {
+      r.confrontations++;
+      if (i.violent) r.violentConduct++;
+    }
+  });
   e.on('restartTaken', (x) => {
     if (x.kind === 'penalty') r.penalties++;
     if (x.kind === 'throwIn') r.throwIns++;
@@ -149,6 +176,7 @@ export function runSoak(seed: number, mode: RefereeMode, halfLengthSeconds: numb
       steps++;
       // --- referee bot for manual mode (decides like the engine would, after a human-like delay) ---
       if (mode === 'manual') {
+        if (steps % 30 === 0) e.commands.setRefereePosition(m.officials.referee.x, m.officials.referee.z);
         const ph = m.phase;
         if ((ph === 'kickoff' && m.phaseTime > 0.8) || (ph === 'halfTime' && m.phaseTime > 2)) m.refWhistleKickoff();
         if (ph === 'playing' && e.getClock().periodDue) m.refEndPeriod();
@@ -168,6 +196,15 @@ export function runSoak(seed: number, mode: RefereeMode, halfLengthSeconds: numb
             if (i.suggestion.card) e.commands.showCard(i.offenderId, i.suggestion.card, 'foul');
           } else if (i.type === 'offside') e.commands.penalise(i.id);
           else if (i.type === 'handball') (i.likelyOffence ? e.commands.penalise(i.id) : e.commands.dismiss(i.id)).ok;
+          else if (i.type === 'dive') {
+            e.commands.penalise(i.id);
+            e.commands.showCard(i.playerId, 'yellow', 'simulation');
+          } else if (i.type === 'injury') {
+            if (i.suggestion.stopPlay) e.commands.penalise(i.id);
+          } else if (i.type === 'confrontation') {
+            for (const k of i.suggestion.cards) e.commands.showCard(k.playerId, k.card, 'violent conduct');
+            e.commands.dismiss(i.id);
+          }
         }
       }
       // --- health checks ---

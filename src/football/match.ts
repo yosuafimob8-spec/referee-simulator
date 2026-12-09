@@ -14,7 +14,7 @@
 import { AI_PROFILES, BALL, Difficulty, FORMATIONS, GameMode, MatchFormat, PITCHES, PLAYERS_PER_TEAM, Role, TeamId } from './config';
 import { World, WorldEvents } from './world';
 import { Anim, KickRequest, Player, PlayerCommand, emptyCommand } from './player';
-import { TeamBrain } from './ai/teamBrain';
+import { TEAM_STYLES, TeamBrain } from './ai/teamBrain';
 import { Situation } from './ai/situation';
 import { RestartInfo, RestartType, TacticalContext } from './ai/tactics';
 import { InputFrame, chargeToPower, humanCommand, humanSwitchPressed } from './human';
@@ -38,6 +38,12 @@ import {
 import { Officials } from './officials';
 import { Celebration, CelebrationStyle, GESTURE_FOR, Gesture, chooseCelebration, dejectedGesture, teammateGesture } from './celebration';
 import type {
+  ConfrontationEvent,
+  DiveEvent,
+  InjuryEvent,
+  PlayerReaction,
+  ReactionKind,
+  WhistleEvent,
   BallOutEvent,
   CardColor,
   CollisionEvent,
@@ -106,6 +112,8 @@ export interface MatchOptions {
   teamNames?: [string, string];
   /** Rules profile; defaults to Standard for 11v11 and Arcade for 3v3 / 5v5 (see src/sim/rules.ts). */
   rules?: RulesProfileName;
+  /** Playing style names per team (see TEAM_STYLES); default: picked from the seed. */
+  styles?: [string, string];
   /** Formation names per team (see FORMATIONS); default: both teams use the format's standard shape. */
   formations?: [string, string];
   /** Number of halves (`duration` is split between them). Default 1 (Open Clutch XI behaviour). */
@@ -207,13 +215,18 @@ export interface MatchEvents extends WorldEvents {
   periodDue: { half: 1 | 2 };
   halfTime: { score: [number, number] };
   restartTaken: { kind: RestartKind; team: TeamId; takerId: number };
+  reaction: PlayerReaction;
 }
 
 /** Manual mode: fouls / offsides / handballs stay open for the referee this long (s), then expire. */
 export const INCIDENT_WINDOW = 8;
+/** Distance (m) to a low ball at which an offside-positioned player is challenging for it (Law 11.2). */
+export const OFFSIDE_CHALLENGE_DIST = 1.4;
 /** Seconds of play kept around an incident for review (before, after). */
 export const INCIDENT_REPLAY = { before: 4, after: 2 } as const;
-const isIncidentOpenable = (i: IncidentEvent) => i.type === 'foul' || i.type === 'offside' || i.type === 'handball';
+/** Injured players: when they went down, whether it is serious, treatment time received. */
+const injuryInfo = new Map<number, { since: number; serious: boolean; treated: number }>();
+const isIncidentOpenable = (i: IncidentEvent) => i.type === 'foul' || i.type === 'offside' || i.type === 'handball' || i.type === 'dive';
 
 /** Pause after the ball goes out before the restart is set up. */
 export const OUT_DELAY = 0.55;
@@ -318,7 +331,7 @@ export class Match {
   readonly openIncidents: IncidentEvent[] = [];
   private nextIncidentId = 1;
   /** Manual mode: the dead-ball incident (goal / ball out) the engine is waiting on. */
-  awaiting: GoalEvent | BallOutEvent | null = null;
+  awaiting: GoalEvent | BallOutEvent | WhistleEvent | null = null;
   /** Offside snapshot details per player id (x when the ball was played), plus the line and the pass. */
   private offsideX = new Float32Array(64);
   private offsideLineX = 0;
@@ -330,6 +343,12 @@ export class Match {
   /** Fouls during an advantage that the referee (manual mode) chose to play on. */
   private manualAdvantage: FoulEvent | HandballEvent | null = null;
   readonly offsideCount: [number, number] = [0, 0];
+  /** Where the referee stands (set by the Referee Engine; defaults to the AI referee's position). */
+  refereePos: { x: number; z: number } | null = null;
+  /** Reacting players walk to a spot (the referee, a team-mate, the incident) during stoppages. */
+  private reactMove = new Map<number, { x: number; z: number; until: number; duringPlay: boolean }>();
+  /** A confrontation in progress: who, where, until when, and whether someone already shoved. */
+  private confrontation: { ids: number[]; x: number; z: number; until: number; inc: ConfrontationEvent } | null = null;
 
   constructor(opts: MatchOptions) {
     this.options = {
@@ -344,6 +363,7 @@ export class Match {
       addedTime: false,
       refereeMode: 'auto',
       formations: ['', ''],
+      styles: ['', ''],
       ...opts,
     };
     this.refereeMode = this.options.refereeMode;
@@ -363,6 +383,13 @@ export class Match {
       new TeamBrain(0, AI_PROFILES[o.aiOnly ? o.difficulty : 'medium'], pick(o.formations?.[0])),
       new TeamBrain(1, AI_PROFILES[o.difficulty], pick(o.formations?.[1])),
     ];
+    if (this.rules.name === 'standard' && o.mode === 'match') {
+      // Referee Simulator: each team gets a playing style from the seed (or the option), so matches differ.
+      const pickStyle = (i: number, name?: string) =>
+        TEAM_STYLES.find((st) => st.name === name) ?? TEAM_STYLES[Math.abs(Math.floor(Math.sin((o.seed ?? 0) * 3.17 + i * 11.3) * 1e4)) % TEAM_STYLES.length];
+      this.brains[0].style = pickStyle(0, o.styles?.[0]);
+      this.brains[1].style = pickStyle(1, o.styles?.[1]);
+    }
     this.createPlayers();
     this.wireEvents();
     if (!o.aiOnly) {
@@ -426,6 +453,7 @@ export class Match {
         if (this.refereeMode === 'manual' && !this.kickoffWhistled) return 'positioning';
         return this.phaseTime < RESTART_READY_TIME ? 'positioning' : 'ready';
       case 'restart':
+        if (this.confrontation) return 'positioning';
         return this.phaseTime < RESTART_READY_TIME ? 'positioning' : 'ready';
       default:
         return 'none';
@@ -457,6 +485,12 @@ export class Match {
         // Deterministic per-player habit without consuming the match RNG (keeps seeds reproducible).
         const h = Math.sin((o.seed ?? 0) * 12.9898 + p.id * 78.233) * 43758.5453;
         p.armHabit = 0.15 + 0.85 * (h - Math.floor(h));
+        const h2 = Math.sin((o.seed ?? 0) * 7.77 + p.id * 31.41) * 24634.6345;
+        const h3 = Math.sin((o.seed ?? 0) * 2.13 + p.id * 57.29) * 98765.4321;
+        p.aggression = 0.15 + 0.85 * (h2 - Math.floor(h2)) * (role === 'DEF' ? 1 : role === 'MID' ? 0.85 : 0.6);
+        // Most players rarely go down easily; a few are known for it.
+        const r = h3 - Math.floor(h3);
+        p.diver = role === 'FWD' || role === 'MID' ? (r > 0.75 ? 0.45 + (r - 0.75) * 2 : r * 0.3) : 0;
         this.world.players.push(p);
         this.commands.push(emptyCommand());
       });
@@ -537,6 +571,8 @@ export class Match {
     });
     w.on('ballTouch', (e) => this.onBallTouch(e.playerId));
     w.on('handTouch', (e) => this.onHandTouch(e));
+    w.on('holding', (e) => this.onHolding(e));
+    w.on('dive', (e) => this.onDive(e));
     w.on('collision', (e) => {
       if (this.phase !== 'playing') return;
       // Only contacts worth a referee's look: hard ones, or ones that put a player down.
@@ -574,40 +610,9 @@ export class Match {
     });
     w.on('foul', (e) => {
       if (this.phase !== 'playing') return;
-      const w = this.world;
-      const off = w.players[e.offenderId];
-      const victimTeam: TeamId = off.team === 0 ? 1 : 0;
+      const off = this.world.players[e.offenderId];
       this.stats[off.team].fouls++;
-      const incident = this.foulIncident(e);
-      if (this.refereeMode === 'manual') {
-        // Detection only: play continues until the referee whistles (or the incident expires).
-        this.openIncident(incident);
-        return;
-      }
-      this.recordIncident(incident, incident.context.advantagePossible && incident.suggestion.restart.kind !== 'penalty' && this.rules.advantage ? 'advantage' : 'penalised');
-      const pen = w.inPenaltyArea(e.x, e.z, off.team);
-      const type: RestartType = pen ? 'penalty' : 'freeKick';
-      const dir = w.attackDir(victimTeam);
-      const x = pen ? dir * (this.pitch.length / 2 - this.pitch.penaltySpot) : clamp(e.x, -this.pitch.length / 2 + 1, this.pitch.length / 2 - 1);
-      const z = pen ? 0 : clamp(e.z, -this.pitch.width / 2 + 1, this.pitch.width / 2 - 1);
-      // Law 12: the referee judges the challenge from its facts — never at random.
-      const severity = incident.suggestion.severity;
-      let sanction: Sanction = incident.suggestion.card ?? 'none';
-      void severity;
-      // There is no substitute keeper, so a keeper is never sent off (documented simplification).
-      if (off.isGK && sanction === 'red') sanction = (this.cards.get(off.id)?.yellow ?? 0) >= 1 ? 'none' : 'yellow';
-      const restart: RestartInfo = { type, team: victimTeam, x, z, takerId: -1 };
-      const text = `${pen ? 'Penalty' : 'Free kick'} to ${this.teamName(victimTeam)} — foul by ${off.name}`;
-      // Law 5.3: play on when stopping play would punish the fouled team. Not for penalty-area fouls here.
-      if (!pen && this.rules.advantage && this.advantageAvailable(victimTeam)) {
-        this.advantage = { restart, team: victimTeam, t: 0, sanction, offenderId: off.id, text };
-        this.officials.refSignal('advantage', dir, 0, 1.8);
-        this.events.emit('advantage', { team: victimTeam, outcome: 'playing' });
-        this.events.emit('banner', { text: 'ADVANTAGE', sub: `Foul by ${off.name} — play on`, kind: 'info' });
-        this.events.emit('decision', { text: `Advantage to ${this.teamName(victimTeam)} after a foul by ${off.name}` });
-        return;
-      }
-      this.callFoul(restart, off.id, sanction, text);
+      this.handleFoulIncident(this.foulIncident(e));
     });
   }
 
@@ -697,6 +702,7 @@ export class Match {
     if (this.offsideTeam === p.team && this.offsideCandidates.has(id)) {
       const inc = this.offsideIncident(p);
       this.offsideCount[p.team]++;
+      this.reactNear((p.team === 0 ? 1 : 0) as TeamId, p.pos.x, p.pos.z, 2, Gesture.Appeal, 1.5, 'appeal', inc.id, null, 0.6);
       if (this.refereeMode === 'manual') {
         this.openIncident(inc);
         this.snapshotOffside(p); // play goes on until the referee rules
@@ -704,6 +710,7 @@ export class Match {
       }
       this.recordIncident(inc, 'penalised');
       this.offsideOffence(p);
+      this.afterDecision(inc, 'penalised');
       return;
     }
     this.snapshotOffside(p);
@@ -979,7 +986,10 @@ export class Match {
       }
     }
 
+    if (this.reactMove.size) this.applyReactions();
     w.step(dt, this.commands);
+    if (injuryInfo.size) this.updateInjuries(dt);
+    if (this.confrontation) this.updateConfrontation();
     this.applyLaws(dt);
     if (this.options.mode === 'match') this.updateOfficials(dt);
   }
@@ -1303,6 +1313,7 @@ export class Match {
         this.possessionSince = w.time;
       }
       if (this.refereeMode === 'manual') this.expireIncidents(false);
+      if (this.rules.offside && this.world.extendedContact && this.offsideCandidates.size) this.checkOffsideInvolvement();
       // Goal?
       const gw = this.pitch.goalWidth / 2;
       if (Math.abs(ball.pos.x) > L2 + r && Math.abs(ball.pos.z) < gw && ball.pos.y < this.pitch.goalHeight) {
@@ -1506,6 +1517,364 @@ export class Match {
   }
 
   // ---------------------------------------------------------------------------
+  // Referee Simulator: holding, simulation, injuries, confrontations, reactions
+  // ---------------------------------------------------------------------------
+
+  private onHolding(e: WorldEvents['holding']): void {
+    if (this.phase !== 'playing') return;
+    const w = this.world;
+    // A brief tug that changed nothing is trifling (Law 12 / referees let it go): not an incident.
+    if (!e.down && (e.duration < 0.3 || e.slowdown < 0.8)) return;
+    const holder = w.players[e.holderId];
+    this.stats[holder.team].fouls++;
+    const inc = this.foulIncident({
+      offenderId: e.holderId,
+      victimId: e.victimId,
+      x: e.x,
+      z: e.z,
+      slide: false,
+      fromBehind: 0.8,
+      tacklerSpeed: holder.speed,
+      kind: 'holding',
+    });
+    inc.holding = { duration: e.duration, slowdown: e.slowdown, offBall: e.offBall, pulledDown: e.down };
+    // Holding to stop a promising attack is a caution; otherwise careless.
+    if (!inc.suggestion.card && inc.context.promisingAttack && this.rules.cards) inc.suggestion.card = 'yellow';
+    this.handleFoulIncident(inc);
+  }
+
+  private onDive(e: WorldEvents['dive']): void {
+    if (this.phase !== 'playing') return;
+    const w = this.world;
+    const p = w.players[e.playerId];
+    const opp: TeamId = p.team === 0 ? 1 : 0;
+    const inc: DiveEvent = {
+      ...this.incidentBase(e.x, e.z),
+      type: 'dive',
+      playerId: p.id,
+      team: p.team,
+      facts: { nearestId: e.nearestId, nearestDistance: e.nearestDist, contact: false, lastContactAgo: e.lastContactAgo, insidePenaltyArea: w.inPenaltyArea(e.x, e.z, opp) },
+      // Law 12.3: simulation is unsporting behaviour — caution, indirect free kick to the opponents.
+      suggestion: { restart: { kind: 'freeKick', team: opp, at: { x: this.clampX(e.x), z: this.clampZ(e.z) }, indirect: true }, card: 'yellow' },
+    };
+    // He appeals from the ground; team-mates ask for the foul; the defender shows he never touched him.
+    this.reactNear(p.team, e.x, e.z, 2, Gesture.Appeal, 1.8, 'appeal', inc.id, null, 0.7, p.id);
+    this.reactOne(e.nearestId, Gesture.Innocent, 1.8, 'innocent', inc.id);
+    if (this.refereeMode === 'manual') {
+      this.openIncident(inc);
+      return;
+    }
+    this.recordIncident(inc, 'penalised');
+    this.callFoul(this.toRestartInfo(inc.suggestion.restart), p.id, 'yellow', `${p.name} booked for simulation — indirect free kick to ${this.teamName(opp)}`);
+  }
+
+  /** Shared path for fouls detected by the world (tackles, trips, charges, holding). */
+  private handleFoulIncident(incident: FoulEvent): void {
+    const w = this.world;
+    const off = w.players[incident.offenderId];
+    const victimTeam: TeamId = off.team === 0 ? 1 : 0;
+    this.maybeInjure(incident);
+    // Visible reactions: the fouled side appeals, the offender protests his innocence (unless it was blatant).
+    if (incident.victimId !== null) this.reactNear(victimTeam, incident.at.x, incident.at.z, 2, Gesture.Appeal, 1.8, 'appeal', incident.id, null, 0.6, incident.victimId);
+    if (incident.suggestion.severity !== 'excessive') this.reactOne(off.id, Gesture.Innocent, 1.6, 'innocent', incident.id);
+    if (this.refereeMode === 'manual') {
+      this.openIncident(incident);
+      return;
+    }
+    const pen = incident.suggestion.restart.kind === 'penalty';
+    this.recordIncident(incident, !pen && this.rules.advantage && incident.context.advantagePossible ? 'advantage' : 'penalised');
+    let sanction: Sanction = incident.suggestion.card ?? 'none';
+    if (off.isGK && sanction === 'red') sanction = (this.cards.get(off.id)?.yellow ?? 0) >= 1 ? 'none' : 'yellow';
+    const restart = this.toRestartInfo(incident.suggestion.restart);
+    const text = `${pen ? 'Penalty' : 'Free kick'} to ${this.teamName(victimTeam)} — ${incident.kind === 'holding' ? 'holding' : 'foul'} by ${off.name}`;
+    if (!pen && this.rules.advantage && incident.context.advantagePossible) {
+      this.advantage = { restart, team: victimTeam, t: 0, sanction, offenderId: off.id, text };
+      this.officials.refSignal('advantage', w.attackDir(victimTeam), 0, 1.8);
+      this.events.emit('advantage', { team: victimTeam, outcome: 'playing' });
+      this.events.emit('banner', { text: 'ADVANTAGE', sub: `Foul by ${off.name} — play on`, kind: 'info' });
+      this.events.emit('decision', { text: `Advantage to ${this.teamName(victimTeam)} after a foul by ${off.name}` });
+      return;
+    }
+    this.callFoul(restart, off.id, sanction, text);
+    this.afterDecision(incident, 'penalised');
+    if (incident.suggestion.severity !== 'careless' || incident.suggestion.card || incident.holding?.pulledDown) this.maybeConfront(incident);
+  }
+
+  private maybeConfront(inc: FoulEvent): void {
+    const w = this.world;
+    const off = w.players[inc.offenderId];
+    const victim = inc.victimId !== null ? w.players[inc.victimId] : null;
+    const heat = inc.suggestion.severity === 'excessive' ? 0.85 : inc.suggestion.severity === 'reckless' ? 0.35 + (victim?.aggression ?? 0.5) * 0.3 : 0.15 + (victim?.aggression ?? 0.5) * 0.25;
+    if (w.rng.next() < heat) this.startConfrontation(off.id, inc.victimId);
+  }
+
+  /** Hard fouls can leave the victim injured on the ground (Law 5: the referee stops play for a serious injury). */
+  private maybeInjure(inc: FoulEvent): void {
+    if (inc.victimId === null) return;
+    const v = this.world.players[inc.victimId];
+    if (v.injured || v.isGK) return;
+    const sev = inc.suggestion.severity;
+    const chance = sev === 'excessive' ? 0.6 : sev === 'reckless' ? 0.3 : inc.holding?.pulledDown ? 0.05 : inc.facts.slide ? 0.08 : 0.03;
+    if (this.world.rng.next() > chance) return;
+    const serious = sev === 'excessive' || this.world.rng.next() < 0.25;
+    v.injured = true;
+    v.setAnim(Anim.Fallen, 99);
+    injuryInfo.set(v.id, { since: this.world.time, serious, treated: 0 });
+    const ev: InjuryEvent = {
+      ...this.incidentBase(v.pos.x, v.pos.z),
+      type: 'injury',
+      playerId: v.id,
+      team: v.team,
+      causeId: inc.id,
+      severity: serious ? 'serious' : 'knock',
+      suggestion: { stopPlay: serious },
+    };
+    if (this.refereeMode === 'manual') this.openIncident(ev);
+    else this.recordIncident(ev, 'penalised');
+  }
+
+  /** Injured players stay down while play goes on; they are treated (and get up) once play is stopped. */
+  private updateInjuries(dt: number): void {
+    const w = this.world;
+    for (const [id, info] of injuryInfo) {
+      const p = w.players[id];
+      if (!p || !p.injured) {
+        injuryInfo.delete(id);
+        continue;
+      }
+      if (p.anim !== Anim.Fallen) p.setAnim(Anim.Fallen, 99);
+      p.vel.set(0, 0);
+      p.animTime = Math.min(p.animTime, 0.75); // lying: the get-up starts only when he is released
+      const dead = this.phase !== 'playing';
+      if (dead) info.treated += dt;
+      const down = w.time - info.since;
+      const release = (dead && info.treated > (info.serious ? 4 : 2)) || (!info.serious && down > 12) || down > 30;
+      if (release) {
+        p.injured = false;
+        p.animTime = 0.8;
+        p.lockTime = 1.4;
+        injuryInfo.delete(id);
+        continue;
+      }
+      // Auto mode: a serious injury stops play (drop ball to the team in possession).
+      if (this.refereeMode === 'auto' && !dead && info.serious && down > 3) {
+        const team = (w.possessionTeam ?? w.lastTouchTeam ?? 0) as TeamId;
+        this.stopPlay(this.toRestartInfo({ kind: 'dropBall', team }), 'INJURY', 'info', `Play stopped for an injury to ${p.name}`);
+      }
+    }
+  }
+
+  /**
+   * After a hard foul or a red card, players square up. Often it is only posturing; a hot-headed player may
+   * shove an opponent (violent conduct). Happens while the ball is dead; the restart waits for it to calm.
+   */
+  private startConfrontation(offenderId: number, victimId: number | null): void {
+    if (this.confrontation || this.options.mode !== 'match') return;
+    const w = this.world;
+    const off = w.players[offenderId];
+    const victim = victimId !== null ? w.players[victimId] : null;
+    const cx = victim ? victim.pos.x : off.pos.x,
+      cz = victim ? victim.pos.z : off.pos.z;
+    const pick = (team: TeamId, n: number, exclude: number[]) =>
+      w.players
+        .filter((p) => p.team === team && !p.isGK && !p.sentOff && !p.injured && !exclude.includes(p.id) && hyp(p.pos.x - cx, p.pos.z - cz) < 22)
+        .sort((a, b) => hyp(a.pos.x - cx, a.pos.z - cz) - hyp(b.pos.x - cx, b.pos.z - cz))
+        .slice(0, n);
+    const victimTeam: TeamId = off.team === 0 ? 1 : 0;
+    const angry = pick(victimTeam, 2 + (w.rng.next() < 0.5 ? 1 : 0), victimId !== null ? [victimId] : []);
+    const defenders = [off, ...pick(off.team, 1 + (w.rng.next() < 0.4 ? 1 : 0), [off.id])];
+    const ids = [...angry, ...defenders].map((p) => p.id);
+    if (angry.length === 0) return;
+    const inc: ConfrontationEvent = {
+      ...this.incidentBase(cx, cz),
+      type: 'confrontation',
+      playerIds: ids,
+      instigatorId: null,
+      violent: false,
+      victimId: null,
+      suggestion: { cards: [] },
+    };
+    this.confrontation = { ids, x: cx, z: cz, until: w.time + 3.8, inc };
+    ids.forEach((id, i) => {
+      const a = (i / ids.length) * Math.PI * 2;
+      this.reactMove.set(id, { x: cx + Math.cos(a) * 1.3, z: cz + Math.sin(a) * 1.3, until: w.time + 3.8, duringPlay: false });
+      const p = w.players[id];
+      p.gesture = Gesture.Confront;
+      p.gestureTime = 3.8;
+    });
+    this.events.emit('reaction', { kind: 'confront', playerIds: ids, team: victimTeam, intensity: 0.8, incidentId: inc.id, decisionCorrect: null });
+  }
+
+  private updateConfrontation(): void {
+    const c = this.confrontation;
+    if (!c) return;
+    const w = this.world;
+    if (w.time > c.until || this.phase === 'playing') {
+      // Record it when it ends (posturing only, or with the shove), so the Referee Engine can act on it.
+      if (this.refereeMode === 'manual' && c.inc.violent) this.openIncident(c.inc);
+      else this.recordIncident(c.inc, c.inc.violent ? 'penalised' : 'dismissed');
+      if (this.refereeMode === 'auto' && c.inc.violent && c.inc.instigatorId !== null) {
+        for (const k of c.inc.suggestion.cards) this.applySanction(k.playerId, k.card);
+      }
+      this.confrontation = null;
+      return;
+    }
+    if (c.inc.violent || w.time < c.until - 2.6) return;
+    // The most hot-headed player close to an opponent may shove him.
+    for (const id of c.ids) {
+      const p = w.players[id];
+      if (p.sentOff || p.aggression < 0.65) continue;
+      const o = c.ids.map((j) => w.players[j]).find((q) => q.team !== p.team && hyp(q.pos.x - p.pos.x, q.pos.z - p.pos.z) < 1.4);
+      if (!o || w.rng.next() > (p.aggression - 0.55) * 0.05) continue;
+      o.setAnim(Anim.Stumble, 0.5);
+      o.vel.set((o.pos.x - p.pos.x) * 2.5, (o.pos.z - p.pos.z) * 2.5);
+      p.facing = Math.atan2(o.pos.z - p.pos.z, o.pos.x - p.pos.x);
+      c.inc.violent = true;
+      c.inc.instigatorId = p.id;
+      c.inc.victimId = o.id;
+      c.inc.at = { x: p.pos.x, z: p.pos.z };
+      c.inc.suggestion.cards = [{ playerId: p.id, card: p.aggression > 0.92 ? 'red' : 'yellow' }];
+      return;
+    }
+  }
+
+  // --- reactions ------------------------------------------------------------------------------------------
+
+  /** The `n` players of `team` nearest (x, z) react; optionally walking to `to`. */
+  private reactNear(
+    team: TeamId,
+    x: number,
+    z: number,
+    n: number,
+    gesture: number,
+    seconds: number,
+    kind: ReactionKind,
+    incidentId: number | null,
+    correct: boolean | null,
+    intensity: number,
+    exclude = -1,
+    to: { x: number; z: number } | null = null,
+  ): number[] {
+    const w = this.world;
+    const ids = w.players
+      .filter((p) => p.team === team && !p.isGK && !p.sentOff && !p.injured && p.id !== exclude && p.anim !== Anim.Fallen && hyp(p.pos.x - x, p.pos.z - z) < 30)
+      .sort((a, b) => hyp(a.pos.x - x, a.pos.z - z) - hyp(b.pos.x - x, b.pos.z - z))
+      .slice(0, n)
+      .map((p) => p.id);
+    for (const id of ids) {
+      const p = w.players[id];
+      if (p.mood !== 0) continue;
+      p.gesture = gesture;
+      p.gestureTime = seconds;
+      if (to) {
+        const k = ids.indexOf(id);
+        const a = Math.atan2(p.pos.z - to.z, p.pos.x - to.x) + (k - (ids.length - 1) / 2) * 0.5;
+        this.reactMove.set(id, { x: to.x + Math.cos(a) * 1.6, z: to.z + Math.sin(a) * 1.6, until: w.time + seconds, duringPlay: false });
+      }
+    }
+    if (ids.length) this.events.emit('reaction', { kind, playerIds: ids, team, intensity, incidentId, decisionCorrect: correct });
+    return ids;
+  }
+
+  private reactOne(id: number, gesture: number, seconds: number, kind: ReactionKind, incidentId: number | null): void {
+    const p = this.world.players[id];
+    if (!p || p.sentOff || p.injured || p.mood !== 0) return;
+    p.gesture = gesture;
+    p.gestureTime = seconds;
+    this.events.emit('reaction', { kind, playerIds: [id], team: p.team, intensity: 0.5, incidentId, decisionCorrect: null });
+  }
+
+  private refPoint(): { x: number; z: number } {
+    return this.refereePos ?? { x: this.officials.referee.x, z: this.officials.referee.z };
+  }
+
+  /** Was the decision what the facts support? (The engine's reading; the Referee Engine scores with it.) */
+  private decisionCorrect(inc: IncidentEvent, decision: 'penalised' | 'dismissed'): boolean | null {
+    switch (inc.type) {
+      case 'foul':
+        return decision === 'penalised';
+      case 'offside':
+        return decision === 'penalised';
+      case 'handball':
+        return (decision === 'penalised') === inc.likelyOffence;
+      case 'dive':
+        return decision === 'penalised';
+      case 'goal':
+        return (decision === 'penalised') === inc.suggestion.valid;
+      default:
+        return null;
+    }
+  }
+
+  /** Players react to a decision: the side it goes against protests — much harder when it is wrong. */
+  private afterDecision(inc: IncidentEvent, decision: 'penalised' | 'dismissed'): void {
+    const correct = this.decisionCorrect(inc, decision);
+    if (correct === null) return;
+    const w = this.world;
+    let against: TeamId | null = null;
+    if (inc.type === 'foul') against = decision === 'penalised' ? inc.offenderTeam : ((inc.offenderTeam === 0 ? 1 : 0) as TeamId);
+    else if (inc.type === 'offside' || inc.type === 'handball' || inc.type === 'dive') against = decision === 'penalised' ? inc.team : ((inc.team === 0 ? 1 : 0) as TeamId);
+    else if (inc.type === 'goal') against = decision === 'penalised' ? ((inc.team === 0 ? 1 : 0) as TeamId) : inc.team;
+    if (against === null) return;
+    const rp = this.refPoint();
+    if (correct) {
+      // A fair call still draws a complaint or two.
+      this.reactNear(against, inc.at.x, inc.at.z, w.rng.next() < 0.5 ? 1 : 2, Gesture.Protest, 1.6, 'protest', inc.id, true, 0.3);
+    } else {
+      // A wrong call: several players surround the referee.
+      this.reactNear(against, inc.at.x, inc.at.z, 3 + (w.rng.next() < 0.5 ? 1 : 0), Gesture.Protest, 3.2, 'crowdReferee', inc.id, false, 0.9, -1, rp);
+    }
+    const benefit: TeamId = against === 0 ? 1 : 0;
+    if (inc.type === 'goal' || inc.type === 'dive' || correct === false)
+      this.reactNear(benefit, inc.at.x, inc.at.z, 1, Gesture.Applaud, 1.2, 'celebrateDecision', inc.id, correct, 0.4);
+  }
+
+  /** Apply reaction movement (walk to the referee / the confrontation) on top of the AI's commands. */
+  private applyReactions(): void {
+    const w = this.world;
+    for (const [id, r] of this.reactMove) {
+      const p = w.players[id];
+      if (w.time > r.until || p.sentOff || p.injured || (this.phase === 'playing' && !r.duringPlay) || this.restart?.takerId === id) {
+        this.reactMove.delete(id);
+        continue;
+      }
+      const c = this.commands[id];
+      const dx = r.x - p.pos.x,
+        dz = r.z - p.pos.z;
+      const d = hyp(dx, dz);
+      c.kick = null;
+      c.tackle = null;
+      c.sprint = false;
+      if (d > 0.6) c.move.set((dx / d) * Math.min(1, d / 3) * 0.8, (dz / d) * Math.min(1, d / 3) * 0.8);
+      else c.move.set(0, 0);
+      const rp = this.refPoint();
+      c.face?.set(rp.x - p.pos.x, rp.z - p.pos.z);
+    }
+  }
+
+  // --- whistle at any time ----------------------------------------------------------------------------------
+
+  refWhistle(): { ok: boolean; reason?: string } {
+    if (this.phase !== 'playing') return this.reject('whistle', `phase is ${this.phase}`);
+    const w = this.world;
+    const team = (w.possessionTeam ?? w.lastTouchTeam ?? 0) as TeamId;
+    const inc: WhistleEvent = {
+      ...this.incidentBase(w.ball.pos.x, w.ball.pos.z),
+      type: 'whistle',
+      suggestion: { restart: { kind: 'dropBall', team, at: { x: this.clampX(w.ball.pos.x), z: this.clampZ(w.ball.pos.z) } } },
+    };
+    this.events.emit('whistle', { kind: 'short' });
+    this.enterAwaiting(inc);
+    return { ok: true, reason: String(inc.id) };
+  }
+
+  refSetRefereePosition(x: number, z: number): { ok: boolean; reason?: string } {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return this.reject('setRefereePosition', 'not a number');
+    this.refereePos = { x, z };
+    return { ok: true };
+  }
+
+  // ---------------------------------------------------------------------------
   // Referee Simulator: incidents (detection) — see src/shared/footballApi.ts
   // ---------------------------------------------------------------------------
 
@@ -1612,7 +1981,35 @@ export class Match {
     };
   }
 
-  private offsideIncident(p: Player): OffsideEvent {
+  /**
+   * Law 11.2: an offside-positioned player also commits an offence by challenging for the ball — not only by
+   * touching it. Open Clutch XI counted touches only, so a forward who chased a ball over the top that the
+   * keeper or a defender reached first was never offside. Here: within playing distance of a low ball.
+   */
+  private checkOffsideInvolvement(): void {
+    const w = this.world;
+    const b = w.ball;
+    if (b.heldBy !== null || b.pos.y > 2.2) return;
+    for (const id of this.offsideCandidates) {
+      const p = w.players[id];
+      if (p.team !== this.offsideTeam || p.sentOff) continue;
+      if (hyp(b.pos.x - p.pos.x, b.pos.z - p.pos.z) > OFFSIDE_CHALLENGE_DIST) continue;
+      // Someone else (an opponent, typically) must be contesting it, or it is simply his ball: either way involved.
+      const inc = this.offsideIncident(p, 'challenged');
+      this.offsideCount[p.team]++;
+      this.reactNear((p.team === 0 ? 1 : 0) as TeamId, p.pos.x, p.pos.z, 2, Gesture.Appeal, 1.5, 'appeal', inc.id, null, 0.6);
+      if (this.refereeMode === 'manual') {
+        this.openIncident(inc);
+        this.offsideCandidates.delete(id); // one incident per offside position
+        return;
+      }
+      this.recordIncident(inc, 'penalised');
+      this.offsideOffence(p);
+      return;
+    }
+  }
+
+  private offsideIncident(p: Player, involvement: 'played' | 'challenged' = 'played'): OffsideEvent {
     const def: TeamId = p.team === 0 ? 1 : 0;
     const dir = this.world.attackDir(p.team);
     const atPass = this.offsideX[p.id];
@@ -1626,6 +2023,7 @@ export class Match {
       playerXAtPass: atPass,
       offsideLineX: this.offsideLineX,
       margin: (atPass - this.offsideLineX) * dir,
+      involvement,
       // Law 11.4: the indirect free kick is taken where the offence (becoming involved) occurred.
       suggestion: { restart: { kind: 'freeKick', team: def, at: { x: this.clampX(p.pos.x), z: this.clampZ(p.pos.z) }, indirect: true } },
     };
@@ -1674,6 +2072,7 @@ export class Match {
         card: likelyOffence && blockedShot && e.armExtension >= 0.8 ? 'yellow' : null,
       },
     };
+    if (e.armExtension > 0.45) this.reactNear(opp, e.x, e.z, 2, Gesture.Appeal, 1.6, 'appeal', inc.id, null, likelyOffence ? 0.8 : 0.4);
     if (this.refereeMode === 'manual') {
       this.openIncident(inc);
       return;
@@ -1683,6 +2082,7 @@ export class Match {
       return;
     }
     this.recordIncident(inc, 'penalised');
+    this.afterDecision(inc, 'penalised');
     this.stats[p.team].fouls++;
     const r = this.toRestartInfo(inc.suggestion.restart);
     this.callFoul(r, p.id, inc.suggestion.card ?? 'none', `${pen ? 'Penalty' : 'Free kick'} to ${this.teamName(opp)} — handball by ${p.name}`);
@@ -1757,7 +2157,7 @@ export class Match {
     this.enterAwaiting(this.outIncident(side, restart));
   }
 
-  private enterAwaiting(inc: GoalEvent | BallOutEvent): void {
+  private enterAwaiting(inc: GoalEvent | BallOutEvent | WhistleEvent): void {
     const w = this.world;
     this.awaiting = inc;
     this.openIncident(inc);
@@ -1915,7 +2315,8 @@ export class Match {
   refPenalise(id: number, override?: Partial<RestartDecision>): { ok: boolean; reason?: string } {
     const inc = this.findIncident(id);
     if (!inc) return this.reject('penalise', `no incident ${id}`);
-    if (inc.type !== 'foul' && inc.type !== 'offside' && inc.type !== 'handball') return this.reject('penalise', `incident ${id} is a ${inc.type}`);
+    if (inc.type !== 'foul' && inc.type !== 'offside' && inc.type !== 'handball' && inc.type !== 'dive' && inc.type !== 'injury' && inc.type !== 'confrontation')
+      return this.reject('penalise', `incident ${id} is a ${inc.type}`);
     if (inc.status !== 'open' && inc.status !== 'advantage') return this.reject('penalise', `incident ${id} is ${inc.status}`);
     if (!this.liveOrDead()) return this.reject('penalise', `phase is ${this.phase}`);
     let base: RestartDecision | null;
@@ -1926,6 +2327,15 @@ export class Match {
     } else if (inc.type === 'offside') {
       base = inc.suggestion.restart;
       what = `${this.world.players[inc.playerId].name} offside`;
+    } else if (inc.type === 'dive') {
+      base = inc.suggestion.restart;
+      what = `simulation by ${this.world.players[inc.playerId].name}`;
+    } else if (inc.type === 'injury') {
+      base = { kind: 'dropBall', team: (this.world.possessionTeam ?? this.world.lastTouchTeam ?? 0) as TeamId };
+      what = `injury to ${this.world.players[inc.playerId].name}`;
+    } else if (inc.type === 'confrontation') {
+      base = this.restart ? this.toDecision(this.restart) : { kind: 'dropBall', team: (this.world.possessionTeam ?? 0) as TeamId };
+      what = 'confrontation';
     } else {
       const p = this.world.players[inc.playerId];
       const opp: TeamId = p.team === 0 ? 1 : 0;
@@ -1940,6 +2350,8 @@ export class Match {
       this.awaiting = null;
     }
     this.resolveIncident(inc, 'penalised');
+    this.afterDecision(inc, 'penalised');
+    if (inc.type === 'foul' && (inc.suggestion.severity !== 'careless' || inc.suggestion.card || inc.holding?.pulledDown)) this.maybeConfront(inc);
     const label = inc.type === 'offside' ? 'OFFSIDE' : r.type === 'penalty' ? 'PENALTY!' : inc.type === 'handball' ? 'HANDBALL' : 'FOUL';
     this.refStop(r, label, `${this.describeRestart(r)} — ${what}`);
     return { ok: true };
@@ -1963,6 +2375,7 @@ export class Match {
     if (inc.status !== 'open' && inc.status !== 'advantage') return this.reject('dismiss', `incident ${id} is ${inc.status}`);
     if (inc === this.awaiting) return this.reject('dismiss', 'a dead ball needs awardGoal / disallowGoal / confirmRestart');
     this.resolveIncident(inc, 'dismissed');
+    this.afterDecision(inc, 'dismissed');
     return { ok: true };
   }
 
@@ -1972,6 +2385,7 @@ export class Match {
     if (inc !== this.awaiting || this.phase !== 'awaitingDecision') return this.reject('awardGoal', 'the engine is not waiting on this goal');
     this.awaiting = null;
     this.resolveIncident(inc, 'penalised');
+    this.afterDecision(inc, 'penalised');
     this.expireIncidents(true);
     this.onGoal(inc.team);
     return { ok: true };
@@ -1983,13 +2397,14 @@ export class Match {
     if (inc !== this.awaiting || this.phase !== 'awaitingDecision') return this.reject('disallowGoal', 'the engine is not waiting on this goal');
     const d = restart ?? inc.suggestion.restartIfDisallowed ?? { kind: 'goalKick', team: inc.team === 0 ? 1 : 0 };
     this.resolveIncident(inc, 'dismissed');
+    this.afterDecision(inc, 'dismissed');
     this.refStop(this.toRestartInfo(d), 'NO GOAL', `Goal disallowed — ${this.describeRestart(this.toRestartInfo(d))}`);
     return { ok: true };
   }
 
   refConfirmRestart(id: number, override?: RestartDecision): { ok: boolean; reason?: string } {
     const inc = this.findIncident(id);
-    if (!inc || inc.type !== 'ballOut') return this.reject('confirmRestart', `no ball-out incident ${id}`);
+    if (!inc || (inc.type !== 'ballOut' && inc.type !== 'whistle')) return this.reject('confirmRestart', `no ball-out / whistle incident ${id}`);
     if (inc !== this.awaiting || this.phase !== 'awaitingDecision') return this.reject('confirmRestart', 'the engine is not waiting on this restart');
     const r = this.toRestartInfo(override ?? inc.suggestion.restart);
     this.resolveIncident(inc, 'penalised');
@@ -2001,6 +2416,13 @@ export class Match {
   refStopPlay(d: RestartDecision, reason = 'Referee stopped play'): { ok: boolean; reason?: string } {
     if (this.phase !== 'playing' && this.phase !== 'awaitingDecision') return this.reject('stopPlay', `phase is ${this.phase}`);
     if (this.awaiting) this.resolveIncident(this.awaiting, 'dismissed');
+    // Fooled by a dive: a free kick to the diver's team right after he went down.
+    for (const inc of this.openIncidents.slice()) {
+      if (inc.type === 'dive' && inc.team === d.team && this.world.time - inc.time < 4) {
+        this.resolveIncident(inc, 'dismissed');
+        this.afterDecision(inc, 'dismissed');
+      }
+    }
     const r = this.toRestartInfo(d);
     this.refStop(r, 'STOP', `${reason} — ${this.describeRestart(r)}`);
     return { ok: true };
@@ -2019,6 +2441,8 @@ export class Match {
     }
     this.applySanction(playerId, card);
     this.events.emit('decision', { text: `${card === 'red' ? 'Red' : 'Yellow'} card for ${p.name}: ${reason}` });
+    if (!p.sentOff) this.reactOne(p.id, this.world.rng.next() < 0.5 ? Gesture.Protest : Gesture.HandsOnHead, 2, 'cardDismay', null);
+    else this.reactNear(p.team, p.pos.x, p.pos.z, 2, Gesture.Protest, 2.5, 'crowdReferee', null, null, 0.7, p.id, this.refPoint());
     return { ok: true };
   }
 

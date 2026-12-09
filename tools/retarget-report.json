@@ -1,0 +1,467 @@
+{
+ "hipScale": 0.9947005982852213,
+ "clips": [
+  {
+   "name": "gf_pass_R",
+   "src": "pass/idle/000",
+   "duration": 0.72,
+   "contact": 0.6,
+   "frames": 23,
+   "strike": "r",
+   "mirrored": false
+  },
+  {
+   "name": "gf_pass_L",
+   "src": "pass/idle/000",
+   "duration": 0.72,
+   "contact": 0.6,
+   "frames": 23,
+   "strike": "l",
+   "mirrored": true
+  },
+  {
+   "name": "gf_pass_walk_L",
+   "src": "pass/walk/000",
+   "duration": 0.59,
+   "contact": 0.54,
+   "frames": 19,
+   "strike": "l",
+   "mirrored": false
+  },
+  {
+   "name": "gf_pass_walk_R",
+   "src": "pass/walk/000",
+   "duration": 0.59,
+   "contact": 0.54,
+   "frames": 19,
+   "strike": "r",
+   "mirrored": true
+  },
+  {
+   "name": "gf_pass_sprint_L",
+   "src": "pass/sprint/000",
+   "duration": 0.59,
+   "contact": 0.53,
+   "frames": 19,
+   "strike": "l",
+   "mirrored": false
+  },
+  {
+   "name": "gf_pass_sprint_R",
+   "src": "pass/sprint/000",
+   "duration": 0.59,
+   "contact": 0.53,
+   "frames": 19,
+   "strike": "r",
+   "mirrored": true
+  },
+  {
+   "name": "gf_shot_L",
+   "src": "shot/idle/020",
+   "duration": 0.57,
+   "contact": 0.5,
+   "frames": 18,
+   "strike": "l",
+   "mirrored": false
+  },
+  {
+   "name": "gf_shot_R",
+   "src": "shot/idle/020",
+   "duration": 0.57,
+   "contact": 0.5,
+   "frames": 18,
+   "strike": "r",
+   "mirrored": true
+  },
+  {
+   "name": "gf_shot_walk_L",
+   "src": "shot/walk/010_short",
+   "duration": 0.56,
+   "contact": 0.32,
+   "frames": 18,
+   "strike": "l",
+   "mirrored": false
+  },
+  {
+   "name": "gf_shot_walk_R",
+   "src": "shot/walk/010_short",
+   "duration": 0.56,
+   "contact": 0.32,
+   "frames": 18,
+   "strike": "r",
+   "mirrored": true
+  },
+  {
+   "name": "gf_shot_sprint_L",
+   "src": "shot/sprint/030",
+   "duration": 0.54,
+   "contact": 0.33,
+   "frames": 17,
+   "strike": "l",
+   "mirrored": false
+  },
+  {
+   "name": "gf_shot_sprint_R",
+   "src": "shot/sprint/030",
+   "duration": 0.54,
+   "contact": 0.33,
+   "frames": 17,
+   "strike": "r",
+   "mirrored": true
+  },
+  {
+   "name": "gf_lob_R",
+   "src": "highpass/idle/000_long",
+   "duration": 0.89,
+   "contact": 0.5,
+   "frames": 28,
+   "strike": "r",
+   "mirrored": false
+  },
+  {
+   "name": "gf_lob_L",
+   "src": "highpass/idle/000_long",
+   "duration": 0.89,
+   "contact": 0.5,
+   "frames": 28,
+   "strike": "l",
+   "mirrored": true
+  },
+  {
+   "name": "gf_lob_walk_R",
+   "src": "highpass/walk/000",
+   "duration": 0.38,
+   "contact": 0.32,
+   "frames": 12,
+   "strike": "r",
+   "mirrored": false
+  },
+  {
+   "name": "gf_lob_walk_L",
+   "src": "highpass/walk/000",
+   "duration": 0.38,
+   "contact": 0.32,
+   "frames": 12,
+   "strike": "l",
+   "mirrored": true
+  },
+  {
+   "name": "gf_header",
+   "src": "pass/idle/nonbase/000_header",
+   "duration": 0.41,
+   "contact": 0.5,
+   "frames": 13,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_header_jump",
+   "src": "pass/idle/nonbase/000_header_jump_forwards",
+   "duration": 0.93,
+   "contact": 0.5,
+   "frames": 29,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_trap_R",
+   "src": "trap/idle/000_IB000",
+   "duration": 0.42,
+   "contact": 0.5,
+   "frames": 14,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_trap_L",
+   "src": "trap/idle/000_IB000",
+   "duration": 0.42,
+   "contact": 0.5,
+   "frames": 14,
+   "strike": null,
+   "mirrored": true
+  },
+  {
+   "name": "gf_trap_walk_R",
+   "src": "trap/walk/000_D000_IB090",
+   "duration": 0.48,
+   "contact": 0.62,
+   "frames": 15,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_trap_walk_L",
+   "src": "trap/walk/000_D000_IB090",
+   "duration": 0.48,
+   "contact": 0.62,
+   "frames": 15,
+   "strike": null,
+   "mirrored": true
+  },
+  {
+   "name": "gf_chest",
+   "src": "trap/idle/highballs/000_chest",
+   "duration": 0.67,
+   "contact": 0.55,
+   "frames": 21,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_tackle_R",
+   "src": "interfere/idle/000_front",
+   "duration": 0.28,
+   "contact": 0.4,
+   "frames": 9,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_tackle_L",
+   "src": "interfere/idle/000_front",
+   "duration": 0.28,
+   "contact": 0.4,
+   "frames": 9,
+   "strike": null,
+   "mirrored": true
+  },
+  {
+   "name": "gf_tackle_reach_R",
+   "src": "interfere/sprint/000_reach",
+   "duration": 0.39,
+   "contact": 0.55,
+   "frames": 13,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_tackle_reach_L",
+   "src": "interfere/sprint/000_reach",
+   "duration": 0.39,
+   "contact": 0.55,
+   "frames": 13,
+   "strike": null,
+   "mirrored": true
+  },
+  {
+   "name": "gf_slide_R",
+   "src": "sliding/sprint/000",
+   "duration": 0.62,
+   "contact": 0.45,
+   "frames": 20,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_slide_L",
+   "src": "sliding/sprint/000",
+   "duration": 0.62,
+   "contact": 0.45,
+   "frames": 20,
+   "strike": null,
+   "mirrored": true
+  },
+  {
+   "name": "gf_trip_hard",
+   "src": "trip/trip_t3/sprint/000",
+   "duration": 0.73,
+   "contact": 0.15,
+   "frames": 23,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_trip_soft",
+   "src": "trip/trip_t1/sprint/000_sidebump",
+   "duration": 0.45,
+   "contact": 0.2,
+   "frames": 14,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_getup_front",
+   "src": "movement_special/idle/special/000_stand_up_from_front",
+   "duration": 0.76,
+   "contact": 0,
+   "frames": 24,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_getup_back",
+   "src": "movement_special/idle/special/000_stand_up_from_back",
+   "duration": 0.72,
+   "contact": 0,
+   "frames": 23,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_gk_ground",
+   "src": "deflect/idle/000_ground_holdball",
+   "duration": 0.81,
+   "contact": 0.6,
+   "frames": 25,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_gk_knee",
+   "src": "deflect/idle/000_kneeheight_holdball",
+   "duration": 0.48,
+   "contact": 0.6,
+   "frames": 15,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_gk_trunk",
+   "src": "deflect/idle/000_trunk_holdball",
+   "duration": 0.46,
+   "contact": 0.6,
+   "frames": 15,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_gk_high",
+   "src": "deflect/idle/000_high_holdball",
+   "duration": 0.5,
+   "contact": 0.6,
+   "frames": 16,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_gk_dive_L",
+   "src": "deflect/idle/090_ground_deflect_far",
+   "duration": 0.53,
+   "contact": 0.45,
+   "frames": 17,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_gk_dive_R",
+   "src": "deflect/idle/090_ground_deflect_far",
+   "duration": 0.53,
+   "contact": 0.45,
+   "frames": 17,
+   "strike": null,
+   "mirrored": true
+  },
+  {
+   "name": "gf_gk_dive_high_R",
+   "src": "deflect/idle/090_midheight_deflect_far",
+   "duration": 0.79,
+   "contact": 0.45,
+   "frames": 25,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_gk_dive_high_L",
+   "src": "deflect/idle/090_midheight_deflect_far",
+   "duration": 0.79,
+   "contact": 0.45,
+   "frames": 25,
+   "strike": null,
+   "mirrored": true
+  },
+  {
+   "name": "gf_gk_throw",
+   "src": "pass/idle/special/000_throw",
+   "duration": 0.49,
+   "contact": 0.45,
+   "frames": 16,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_throwin",
+   "src": "highpass/idle/special/000_throw",
+   "duration": 0.49,
+   "contact": 0.5,
+   "frames": 16,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_celebrate",
+   "src": "celebration/happy_normal/000",
+   "duration": 1,
+   "contact": 0,
+   "frames": 31,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_dejected",
+   "src": "celebration/sad_normal/000",
+   "duration": 1,
+   "contact": 0,
+   "frames": 31,
+   "strike": null,
+   "mirrored": false
+  },
+  {
+   "name": "gf_showcard",
+   "src": "special/000_showcard",
+   "duration": 1.49,
+   "contact": 0.5,
+   "frames": 46,
+   "strike": null,
+   "mirrored": false
+  }
+ ],
+ "names": [
+  "gf_pass_R",
+  "gf_pass_L",
+  "gf_pass_walk_L",
+  "gf_pass_walk_R",
+  "gf_pass_sprint_L",
+  "gf_pass_sprint_R",
+  "gf_shot_L",
+  "gf_shot_R",
+  "gf_shot_walk_L",
+  "gf_shot_walk_R",
+  "gf_shot_sprint_L",
+  "gf_shot_sprint_R",
+  "gf_lob_R",
+  "gf_lob_L",
+  "gf_lob_walk_R",
+  "gf_lob_walk_L",
+  "gf_header",
+  "gf_header_jump",
+  "gf_trap_R",
+  "gf_trap_L",
+  "gf_trap_walk_R",
+  "gf_trap_walk_L",
+  "gf_chest",
+  "gf_tackle_R",
+  "gf_tackle_L",
+  "gf_tackle_reach_R",
+  "gf_tackle_reach_L",
+  "gf_slide_R",
+  "gf_slide_L",
+  "gf_trip_hard",
+  "gf_trip_soft",
+  "gf_getup_front",
+  "gf_getup_back",
+  "gf_gk_ground",
+  "gf_gk_knee",
+  "gf_gk_trunk",
+  "gf_gk_high",
+  "gf_gk_dive_L",
+  "gf_gk_dive_R",
+  "gf_gk_dive_high_R",
+  "gf_gk_dive_high_L",
+  "gf_gk_throw",
+  "gf_throwin",
+  "gf_celebrate",
+  "gf_dejected",
+  "gf_showcard"
+ ]
+}
