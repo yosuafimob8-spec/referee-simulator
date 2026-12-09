@@ -15,7 +15,8 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - run: npm run build
+      - name: Verify exact integration command
+        run: npx tsc --noEmit && npx vitest run && npx vite build
       - name: Capture actual human-referee gameplay
         run: |
           mkdir -p qa/screenshots-v034-integrated
@@ -37,5 +38,4 @@ jobs:
         with:
           name: referee-V034-INTEGRATED-web
           path: dist/
-      - run: npm test
       - run: cd packages/referee-engine && npm test
