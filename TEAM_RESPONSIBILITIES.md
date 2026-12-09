@@ -8,7 +8,7 @@ sebebasnya, selama kontrak itu tetap dipatuhi.
 
 | Folder | Pemilik | Isi |
 |---|---|---|
-| `src/football/` | Claude | Simulasi pertandingan (Match, World, aturan, AI tim & kiper, deteksi insiden, `FootballEngine`, replay buffer, viewer uji di `harness/`) |
+| `src/football/` | Claude | Simulasi pertandingan (Match, World, aturan, AI tim & kiper, deteksi insiden, `FootballEngine`, replay buffer, viewer uji di `harness/`, disajikan sebagai `qa.html`) |
 | `src/physics/` | Claude | Fisika bola (gravitasi, drag, Magnus, pantulan, tiang, jaring) |
 | `src/animation/` | Claude | Model pemain 3D, skeleton, klip animasi, sinkron gait & kontak bola |
 | `src/render/` | Claude | Penyajian pertandingan: stadion, lapangan, penonton, `MatchView` (menggambar Frame/replay) |

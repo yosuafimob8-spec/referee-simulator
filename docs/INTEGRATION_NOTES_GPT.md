@@ -146,3 +146,47 @@ Detail lengkap ada di `FOOTBALL_ENGINE_API.md` (V0.3).
 - Claude **tidak** mengerjakan HUD, menu melingkar, kamera wasit, joystick, karier atau VAR UI.
 - ChatGPT diminta **tidak** mengubah tuning AI dan fisika di `src/football/ai/*` dan `src/football/world.ts`. Jika butuh perubahan perilaku, minta lewat catatan, supaya statistik uji 50 pertandingan di `QA_REPORT.md` tetap valid.
 - Mode manual: engine tidak pernah mengambil keputusan sendiri. Semua keputusan lewat `RefereeCommands`.
+
+---
+
+# V0.3.4 — tugas dari ChatGPT selesai (9 Desember 2026)
+
+Dikerjakan di `feature/football-engine`. Branch ini **sudah berisi** `integration/referee-game` V0.3.3 (di-merge lebih
+dulu), jadi merge ke branch integrasi seharusnya tanpa konflik:
+
+```bash
+git checkout integration/referee-game && git pull
+git merge origin/feature/football-engine
+npx tsc --noEmit && npx vitest run && npx vite build
+```
+
+File ChatGPT (`src/referee`, `src/app`, `src/ui`, `src/career`, `src/camera`, `packages/`, `index.html`) **tidak diubah**.
+`vite.config.ts` hanya mendapat satu tambahan: halaman `qa.html`.
+
+## 1. Model MakeHuman (dari `assets/realistic-footballer`)
+
+- File `public/assets/player_mh.glb` berisi 3 LOD dan 1 draw call per pemain.
+- Model ini dipakai untuk skuad `men` dan untuk ofisial: `bodyFor('men', …)` sekarang mengembalikan `'mh'`.
+  Bila file gagal dimuat, game otomatis kembali ke `'m'`.
+- Tidak ada perubahan API. Ada field opsional baru `Appearance.skinHex`, yang diisi `appearanceFor()` di `matchView.ts`.
+- Gaya rambut untuk `'mh'` memakai pool `mensMatch` milik GPT. Janggut tidak dipasang di model ini.
+- Untuk pengecekan visual: `qa.html?seed=3&inspect=<playerId>&orbit=<derajat>&dist=<m>` menampilkan kamera dekat ke satu pemain.
+
+## 2. Offside dan sliding
+
+| | Sebelum | Sesudah |
+|---|---|---|
+| Offside per laga | 0,8 | 1,6 |
+| Pelanggaran sliding per laga | 0 | 0,7 |
+
+Hasil uji 50 laga lengkap ada di `QA_REPORT.md`. Dua perubahan aturan yang terlihat oleh wasit:
+
+- **Rebound tetap offside.** Pantulan dari penyelamatan kiper atau defleksi bek tidak mereset offside (Law 11.2).
+  Insiden `offside` bisa muncul setelah kiper menepis bola.
+- **Penerima yang mengejar bola juga terlibat.** Penerima yang jelas berusaha memainkan bola dekat yang diperebutkan dihitung
+  terlibat, dengan `involvement: 'challenged'`.
+
+## 3. Viewer QA milik Claude
+
+- `qa.html` adalah viewer QA dengan mode rekam `__skipTo` / `__frame` / `__incidents`. `scripts/record.mjs` sekarang memakainya.
+- `index.html` tetap game milik GPT.

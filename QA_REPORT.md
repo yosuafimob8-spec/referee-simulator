@@ -1,4 +1,141 @@
-# QA Report — Football Engine V0.3
+# QA Report — Football Engine V0.3.4 (+ laporan V0.3 di bawah)
+
+Tanggal: 9 Desember 2026 · Branch `feature/football-engine` · Penguji: Claude (otomatis, headless + rekaman browser)
+
+V0.3.4 mengerjakan tugas dari ChatGPT di branch `assets/realistic-footballer` dan `docs/REFEREE_V03.md`:
+1. mengganti model pemain dengan model MakeHuman CC0;
+2. menyeimbangkan ulang offside dan sliding tackle.
+
+Sebelum bekerja, pekerjaan GPT (`integration/referee-game` V0.3.3) sudah di-merge ke branch ini. File GPT tidak diubah.
+
+## V0.3.4-1. Model pemain realistis (MakeHuman, CC0 1.0)
+
+**Asal dan lisensi.** Modelnya sama dengan yang disiapkan GPT di `candidate-assets/makehuman/` (hash cocok).
+Sumbernya https://github.com/ArjunD717/Web-Based-Football-Game commit `24f26bc`:
+- README aset upstream menyatakan lisensi **CC0 1.0**;
+- basis tubuhnya MakeHuman/MPFB, dikemas ulang oleh Innerscene, juga CC0;
+- karakternya fiktif.
+
+Semua dicatat di `tools/third_party/makehuman/THIRD_PARTY_NOTICES.md` beserta salinan README upstream. Tidak ada aset PES/FIFA.
+
+**Yang dikerjakan (sesuai daftar "Required" dari GPT):**
+
+| Syarat GPT | Status | Bukti |
+|---|---|---|
+| Petakan tulang MakeHuman ke kontrak rig | ✔ nama tulang sama (gaya UE). `Root→root` dan `head→Head` diganti nama | `tools/prepare-makehuman.mjs` |
+| Retarget klip gerak sepak bola | ✔ `retargetRig()`: retarget delta + penyelarasan pose istirahat (A-pose → T-pose), sumbu tulang berbeda | `tests/rig-retarget.test.ts` (sumbu acak, pose acak: arah tiap tulang sama < 0,001 rad) |
+| Variasi badan/kit, nomor punggung, properti | ✔ warna dan pola tim, nama dan nomor di punggung, nomor kecil dan lambang di dada, sarung tangan dan lengan panjang kiper (dari bobot kulit), warna kulit dan rambut per pemain, gaya rambut CC0 dipasang ulang ke kepala baru | video 11, 12, 16 |
+| Skinning dan pijakan kaki | ✔ diperiksa visual dari depan, samping dan belakang, saat lari dan sprint | video 11, 12 |
+| LOD | ✔ 3 LOD dalam 1 file: 18,1k / 6,7k / 3,5k segitiga. Badan dan semua potongan kit digabung jadi **1 draw call per pemain** | `public/assets/player_mh.glb` 542 KB |
+| 22 + 3 karakter di Android | sebagian: draw call **turun** 95 → 86 (low), segitiga naik 105k → 120k (low) / 155k → 219k (medium). **FPS di HP belum diukur** (tidak ada perangkat) | §V0.3.4-4 |
+| Bukan sekadar ganti nama GLB | ✔ tekstur kit upstream (sponsor, nomor 9, nama klub fiktif) **dibuang**; kit digambar shader game | — |
+| UI GPT dan tuning simulasi Claude tetap | ✔ tidak ada file GPT yang diubah | `git diff a74fb6b -- src/referee src/app src/ui` kosong |
+
+- **Kapan dipakai:** model ini dipakai untuk skuad `men`, default game GPT sejak V0.3.3, termasuk wasit dan asisten.
+  Skuad `mixed` dan `women` tetap memakai model Quaternius.
+- **Fallback:** bila `player_mh.glb` gagal dimuat, permainan otomatis memakai model lama.
+
+**Perbaikan ikut:** nomor kecil dan lambang di dada sebelumnya **tercermin** (terbalik kiri-kanan) di semua model. Sudah dibetulkan.
+
+**Penilaian jujur kualitas:**
+- Proporsi tubuh jauh lebih realistis daripada Quaternius (tangan dan kepala tidak kartunis), dan nama/nomor punggung terbaca jelas.
+- Kulit tanpa tekstur (warna rata, tanpa detail wajah selain mata dan alis), dan kaos terlihat agak menggembung di pinggang (bentuk mesh upstream).
+- Ini **belum setara PES 6** dalam detail wajah dan tekstur. Untuk itu perlu model atau tekstur buatan khusus (keputusan pemilik).
+
+## V0.3.4-2. Offside dan sliding tackle
+
+Perubahannya mengikuti Laws of the Game, bukan kuota:
+
+**Offside**
+- **Law 11.2 diperbaiki:** pantulan dari penyelamatan kiper atau defleksi bek **tidak** mereset offside, sedangkan
+  permainan sengaja oleh lawan tetap mereset. Sebelumnya semua sentuhan lawan mereset. Diuji di `tests/rules.test.ts`.
+- **Law 11.2 "jelas berusaha memainkan bola yang dekat dan berdampak pada lawan":** penerima yang dituju, berlari
+  ke bola yang diperebutkan dalam jarak 3 m, dihitung terlibat.
+- **AI:**
+  - garis belakang naik bersama saat pembawa bola lawan berbalik atau tertutup (perangkap offside);
+  - lari ke belakang garis lebih sering;
+  - penyerang sedikit lebih berani berjudi di garis;
+  - penerima bola panjang terus mengejar sampai bola mendarat (dulu berhenti setelah 3 s, padahal bola masih di udara);
+  - bola terobosan terlambat ke pelari yang baru melewati garis, hanya bila umpannya memang mungkin sampai.
+
+**Sliding tackle dan jenis pelanggaran**
+- Sliding yang meleset bisa mengenai kaki pembawa bola, menjadi pelanggaran `slideTackle` (minimal *reckless*).
+- Sliding lebih sering.
+- Tekel ceroboh dan jegal sedikit lebih sering; dorongan yang menjatuhkan dan tarikan sinis sedikit berkurang.
+
+**Bug yang ditemukan oleh uji 50 laga dan diperbaiki:**
+- bola restart (penalti) tertendang keluar titiknya saat keributan, sehingga laga macet;
+- penendang tendangan bebas terdorong pemain yang berkerumun, sehingga laga macet.
+
+Sekarang bola tetap di titik restart, dan penendang AI berjalan kembali ke bola.
+
+## V0.3.4-3. Pengujian 50 pertandingan (40 auto + 10 manual)
+
+Perintah: `SOAK=1 SOAK_N=40 SOAK_MANUAL=10 NODE_OPTIONS=--expose-gc npx vitest run tests/tools/soak.test.ts`.
+Data mentah ada di [`docs/qa-soak-results-v034.json`](docs/qa-soak-results-v034.json).
+
+| Target | Sasaran | V0.3 | **V0.3.4** rata-rata [min–maks] | Laga dalam rentang | Status |
+|---|---|---|---|---|---|
+| Tembakan | 15–25 | 16,0 | **15,5** [3–30] | 23/50 | tercapai (rata-rata) |
+| Tepat sasaran | 5–12 | 8,4 | **9,0** [3–17] | 34/50 | tercapai |
+| Pelanggaran | 15–25 | 15,9 | **16,2** [8–26] | 32/50 | tercapai |
+| Offside | 2–6 | 0,8 | **1,6** [0–5] (auto 1,45 · manual 2,1) | 22/50 | **naik 2×, rata-rata masih di bawah 2** |
+| Handball | 0–3 | 0,64 | **0,7** [0–4]; 0,2 dinilai pelanggaran | 50/50 | tercapai |
+| Gol | natural | 2,3 | **2,3** [0–6], 1 laga 0-0 dari 40 auto | — | wajar |
+| Crash / NaN / laga tak selesai | 0 | 0/0/0 | **0 / 0 / 0** (fase mati terlama 4,8 s) | — | tercapai |
+| Pemain macet | < 2 s | 0,6 s | **0,47 s** | — | tercapai |
+| Heap simulasi | stabil | 17–20 MB | **16,7–20,1 MB** | — | tercapai |
+
+**Jenis pelanggaran per laga:**
+
+| Jenis | V0.3 | V0.3.4 |
+|---|---|---|
+| Tekel | 3,2 | **4,9** (sekarang terbanyak, sama seperti dorongan) |
+| Dorongan | 5,5 | **4,9** |
+| Holding | 5,4 | **4,0** |
+| Jegal | 1,9 | **1,7** |
+| Sliding | 0 | **0,7** |
+
+Animasi sliding naik dari 4,7 ke 6,1 pemain·detik per laga. Kartu kuning 1,0 per laga, penalti 0,6, cedera 0,7.
+
+## V0.3.4-4. Rekaman (`qa/video/v034/`, model baru)
+
+| File | Isi |
+|---|---|
+| `11-model-closeup-run.mp4` | kamera dekat: pemain berlari dan sprint (retarget, kaki, lengan) |
+| `12-model-front.mp4` | tampak depan: wajah, rambut, kit, nomor dada |
+| `13-gameplay-25s.mp4` | 25 detik pertandingan dengan model baru |
+| `14-slide-foul.mp4` | sliding meleset yang mengenai pembawa bola (seed 40595, menit ke-5) |
+| `15-offside.mp4` | offside dalam permainan (seed 1000) |
+| `16-keeper.mp4` | kiper: sarung tangan, lengan panjang, nomor |
+
+Tangkapan layar (lembar kontak dari rekaman yang sama) ada di `qa/screens/v034/`:
+- `keeper-and-old-vs-new.jpg`: gambar ke-3 model lama (Quaternius), gambar ke-4 model baru;
+- `hair-and-kits.jpg`;
+- `model-run-and-front.jpg`;
+- `gameplay-offside-keeper.jpg`;
+- `slide-foul.jpg`.
+
+**Performa** (Chrome headless tanpa GPU, seed 3, setelah 15 s):
+
+| Kualitas | Draw call | Segitiga |
+|---|---|---|
+| Low | 86 (Quaternius 95) | 120k (105k) |
+| Medium | 127 (136) | 219k (155k) |
+
+Biaya CPU animasi tidak berubah: retarget hanya menambah 2 perkalian kuaternion per tulang. **FPS dan RAM di HP belum diukur.**
+
+## V0.3.4-5. Masalah terbuka
+
+1. **Offside 1,6 per laga**, masih di bawah 2–6. Penyebab utamanya: umpan ke penyerang di dekat garis sering dipotong
+   tepat di depan pengumpan. AI jarang membuat umpan ke depan yang benar-benar sampai.
+2. **Model belum setara PES 6** (lihat penilaian di atas).
+3. **FPS dan RAM di Android belum diukur.**
+4. Bangku cadangan dan pelatih belum ada (lihat §6 V0.3).
+
+---
+
+# Laporan V0.3 (sebelumnya)
 
 Tanggal: 9 Desember 2026 · Branch `feature/football-engine` · Penguji: Claude (otomatis, headless + rekaman browser)
 

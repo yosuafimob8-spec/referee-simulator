@@ -15,13 +15,13 @@ Dokumen:
 
 ```bash
 npm ci
-npm run dev        # viewer engine: http://localhost:5173/?seed=7&mode=auto
+npm run dev        # game (GPT): http://localhost:5173/ · viewer QA engine (Claude): http://localhost:5173/qa.html?seed=7&mode=auto
 npm test           # tes unit & skenario
 SOAK=1 npx vitest run tests/tools/soak.test.ts   # 20+ pertandingan penuh (QA)
 npm run build      # build statis di dist/
 ```
 
-Parameter viewer: `seed`, `mode=auto|manual`, `bot=0|1`, `half` (detik per babak), `quality=low|medium|high|ultra`, `tod=day|dusk|night`, `speed`.
+Parameter viewer QA (`qa.html`): `seed`, `mode=auto|manual`, `bot=0|1`, `half` (detik per babak), `quality=low|medium|high|ultra`, `tod=day|dusk|night`, `speed`, `squad=men|mixed|women` (men = model MakeHuman), `inspect=<id pemain>&orbit=<derajat>&dist=<m>` (kamera dekat).
 
 ## Lisensi
 

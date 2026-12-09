@@ -1,0 +1,9 @@
++ cd /home/claude/referee-simulator
++ node scripts/record.mjs 'seed=3&mode=auto&hud=0&inspect=9&orbit=70&dist=4.5' qa/video/v034/11-model-closeup-run 8 8 960 720
++ node scripts/record.mjs 'seed=11&mode=auto&hud=0&inspect=14&orbit=20&dist=2.6' qa/video/v034/12-model-front 3 5 720 720
++ node scripts/record.mjs 'seed=1000&mode=auto&close=0.35' qa/video/v034/13-gameplay-25s 60 25 960 540
++ node scripts/record.mjs 'seed=1000&mode=auto&close=0.6&hud=0' qa/video/v034/14-slide-foul find:foul:slideTackle 7 960 540
++ node scripts/record.mjs 'seed=1000&mode=auto&close=0.55&hud=0' qa/video/v034/15-offside find:offside 7 960 540
++ node scripts/record.mjs 'seed=5&mode=auto&hud=0&inspect=0&orbit=10&dist=3' qa/video/v034/16-keeper 20 4 720 720
++ echo DONE
+DONE
