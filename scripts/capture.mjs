@@ -6,7 +6,7 @@ import { readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 const [query = 'seed=1', out = 'qa/out/shot', secs = '20', W = '1280', H = '720', throttle = '1', shots = '4'] = process.argv.slice(2);
 const root = process.env.ROOT || 'dist';
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.glb': 'model/gltf-binary', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.json': 'application/json', '.css': 'text/css' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.glb': 'model/gltf-binary', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.json': 'application/json', '.css': 'text/css', '.mp3':'audio/mpeg' };
 const server = createServer((req, res) => {
   let p = decodeURIComponent(req.url.split('?')[0]);
   if (p === '/') p = '/index.html';
@@ -39,7 +39,7 @@ if (process.env.HUMAN_CAPTURE === '1') {
     const wheel=document.querySelector('.ref-v3 .wheel');
     return {build:document.querySelector('.ref-v3')?.dataset.build,wheelHidden:!!wheel&&getComputedStyle(wheel).display==='none',selects:document.querySelectorAll('.ref-v3 select').length,width:innerWidth,height:innerHeight};
   });
-  if(hud.build!=='V0.3-INTEGRATED'||!hud.wheelHidden||hud.selects!==0)throw Error('HUD failed: '+JSON.stringify(hud));
+  if(hud.build!=='V0.3.1-INTEGRATED'||!hud.wheelHidden||hud.selects!==0)throw Error('HUD failed: '+JSON.stringify(hud));
   console.log('V0.3 integrated HUD check: '+JSON.stringify(hud));
   await page.screenshot({path:out+'-first-person.png'});
   await page.keyboard.press('c');
@@ -50,6 +50,15 @@ if (process.env.HUMAN_CAPTURE === '1') {
   await page.waitForFunction(()=>{const el=document.querySelector('.ref-v3 .wheel');return el&&getComputedStyle(el).display!=='none';});
   await page.waitForFunction(()=>window.__engineQA?.phase==='awaitingDecision');
   await page.screenshot({path:out+'-radial.png'});
+  await page.click('.ref-v3 .pickplayer');
+  await page.waitForSelector('.ref-v3 .playerpicker:not([hidden])');
+  await page.screenshot({path:out+'-player-select.png'});
+  await page.click('.ref-v3 .playerlist button');
+  await page.waitForFunction(()=>!document.querySelector('.ref-v3 .wheel').hidden && document.querySelector('.ref-v3 .playerpicker').hidden);
+  await page.click('.ref-v3 .slice[aria-label="VAR / Replay"]');
+  await page.waitForSelector('.ref-v3 .replaybar:not([hidden])');
+  await page.screenshot({path:out+'-replay.png'});
+  await page.evaluate(()=>[...document.querySelectorAll('.ref-v3 .replaybar button')].find(b=>b.textContent==='Kembali').click());
   const choice=await page.evaluate(()=>{const b=[...document.querySelectorAll('.ref-v3 .slice')].find(x=>x.getAttribute('aria-label')==='Peluit keliru');if(!b)return false;b.click();return true;});
   if(!choice)throw Error('Wrong-whistle option missing');
   await page.waitForFunction(()=>{const el=document.querySelector('.ref-v3 .wheel');return el&&getComputedStyle(el).display==='none';});

@@ -108,7 +108,7 @@ async function main(): Promise<void> {
   const queue: IncidentEvent[] = [];
   engine.on('incident', (i) => {
     qa.incidents++;
-    if (i.type !== 'collision') say(`${i.minute.toFixed(0).padStart(2)}' #${i.id} ${i.type}${describe(i)} [${i.status}]`);
+    if (!human && i.type !== 'collision') say(`${i.minute.toFixed(0).padStart(2)}' #${i.id} ${i.type}${describe(i)} [${i.status}]`);
     if (mode === 'manual' && bot) queue.push(i);
   });
   engine.on('incidentResolved', (i) => say(`    #${i.id} → ${i.status}`));

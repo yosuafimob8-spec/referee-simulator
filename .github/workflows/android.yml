@@ -2,7 +2,7 @@
 name: android-debug-apk
 on:
   push:
-    branches: [main, 'feature/**']
+    branches: [main, integration/referee-game, 'feature/**']
   workflow_dispatch:
 jobs:
   apk:
@@ -10,15 +10,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
+        with: { node-version: 24, cache: npm }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
-      - uses: android-actions/setup-android@v3
+      - name: Install required Android SDK packages
+        shell: bash
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKMANAGER"
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
       - run: npm ci
       - run: npm test
       - run: npm run build
       - run: npx cap sync android
       - run: cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+      - name: Verify APK contents and signature
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          unzip -l "$APK" | grep 'assets/public/index.html'
+          unzip -l "$APK" | grep 'assets/public/assets/anims_football.glb'
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
       - uses: actions/upload-artifact@v4
         with:
           name: referee-simulator-debug-apk

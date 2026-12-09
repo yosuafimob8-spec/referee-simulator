@@ -28,3 +28,11 @@
 .ref-v3 .replaybar{position:absolute;bottom:var(--safe);left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:5px;background:#0c1929ec;padding:7px;border-radius:8px;pointer-events:auto;max-width:90vw}
 .ref-v3 .report{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:20px;background:#0c1929ef;border-radius:12px;display:grid;gap:14px;pointer-events:auto}
 @media(max-height:440px){.ref-v3 .score{font-size:11px;padding:5px 9px;top:5px}.ref-v3 .hint{top:31px;font-size:10px}.ref-v3 .notice{top:50px;font-size:10px}.ref-v3 .meter{font-size:10px;top:6px}.ref-v3 .whistle{width:64px;height:64px;font-size:10px}.ref-v3 .sprint{height:54px;width:54px}.ref-v3 .secondary{font-size:10px}.ref-v3 .slice small{font-size:9px}.ref-v3 .slice span{font-size:17px}.ref-v3 .replaybar{font-size:10px}.ref-v3 .replaybar button{padding:5px;min-height:32px}}
+
+.ref-v3 .pickplayer{min-height:26px;font-size:9px;padding:3px 6px;border-radius:6px;margin:auto}
+.ref-v3 .playerpicker{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(380px,75vw);max-height:86vh;box-sizing:border-box;background:#0b1727f4;border:1px solid #aec5d6;border-radius:12px;padding:9px;display:flex;flex-wrap:wrap;gap:6px;pointer-events:auto}
+.ref-v3 .playerpicker strong,.ref-v3 .playerlist{width:100%}
+.ref-v3 .playerlist{max-height:54vh;overflow:auto;display:grid;grid-template-columns:1fr 1fr;gap:4px;touch-action:pan-y}
+.ref-v3 .playerlist button{font-size:10px;min-height:31px;border-radius:6px;text-align:left;padding:5px;overflow-wrap:anywhere}
+.ref-v3 .playerlist button[aria-pressed=true]{border:2px solid #f9d46a}
+.ref-v3 .reaction{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);padding:5px 9px;background:#0b1727aa;border-radius:6px;font-size:10px;white-space:nowrap}

@@ -3,3 +3,7 @@ Default first-person, optional third-person; manual look drag, joystick/sprint; 
 
 ## Integrated engine V0.3
 Native whistle creates dead-ball incident; menu no longer freezes engine except replay. Referee position synced; replay uses evidence API; extra radial submenu for dive, injury, confrontation. Model/animation and AI from Claude branch; no tuning changes. Drop-ball handling and VAR remain simplified. No new career content.
+
+
+## V0.3.1 polish
+Neutral reaction captions; manual player selection after whistle with distance-sorted active players, no answer hints; replay based on whistle/dead-ball evidence, not auto-selected offender. Android CI installs platform 35 and build-tools 35 explicitly instead of obsolete tools. APK debug only. Actual device performance, full first-person card-hand model, and model quality remain pending.
