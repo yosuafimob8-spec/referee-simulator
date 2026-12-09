@@ -1,0 +1,50 @@
+{
+ "simMsMed": 0,
+ "simMsP95": 0,
+ "viewMsMed": 0,
+ "viewMsP95": 0,
+ "renderMsMed": 0,
+ "query": "seed=7&mode=manual&bot=0&quality=low&raw=1&half=90",
+ "frames": 73,
+ "fpsAvg": 0,
+ "p50ms": 0,
+ "p95ms": 0,
+ "p99ms": 0,
+ "gpuMem": [
+  null,
+  null
+ ],
+ "heapSeries": [],
+ "heapMaxMB": 0,
+ "draws": 98,
+ "tris": 184013,
+ "score": [
+  0,
+  0
+ ],
+ "cam": [
+  5.634656971186494,
+  1.68,
+  -6.941703354582261,
+  1,
+  -0.03694532737378516,
+  -0.38237732643658684,
+  -0.015303255664535775,
+  0.9231405274271722,
+  74,
+  1.32704482162041,
+  2.224,
+  1,
+  1,
+  0.3,
+  1200
+ ],
+ "minute": 2,
+ "phase": "playing",
+ "incidents": 1,
+ "errors": [],
+ "logs": [
+  "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "error: Failed to load resource: the server responded with a status of 404 (Not Found)"
+ ]
+}
