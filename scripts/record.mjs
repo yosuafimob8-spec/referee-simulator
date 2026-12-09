@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 // (searched in this same browser: simulations are only bit-identical within one JS engine version).
 let [query, out, from = '0', secs = '10', W = '960', H = '540', fx, fz] = process.argv.slice(2);
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.glb': 'model/gltf-binary', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
-const server = createServer((req, res) => { const p = decodeURIComponent(req.url.split('?')[0]); const f = join('dist', p === '/' ? '/index.html' : p); if (!existsSync(f)) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'content-type': types[extname(f)] ?? 'application/octet-stream' }); res.end(readFileSync(f)); }).listen(0);
+const server = createServer((req, res) => { const p = decodeURIComponent(req.url.split('?')[0]); const f = join('dist', p === '/' ? '/qa.html' : p); if (!existsSync(f)) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'content-type': types[extname(f)] ?? 'application/octet-stream' }); res.end(readFileSync(f)); }).listen(0);
 const browser = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage();
 await page.setViewport({ width: +W, height: +H });

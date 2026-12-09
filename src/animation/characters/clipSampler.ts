@@ -65,6 +65,111 @@ export interface Retarget {
   q: Float32Array;
   /** One offset (x, y, z) per posBone. */
   p: Float32Array;
+  /**
+   * For a body whose bones have *different local axes and rest pose* (another rig with the same joint
+   * names, e.g. the MakeHuman body): one left correction per quatBone, so `q_body = l · q_clip · q`
+   * (see {@link retargetRig}). Absent for bodies that share the reference rig's axes.
+   */
+  l?: Float32Array;
+  /**
+   * With `l`: translations are mapped as `p_body = rest + K · (p_clip − p_restRef)`, with one 3×3 matrix K
+   * (column-major, 9 per posBone) and the body's own rest position (3 per posBone) here.
+   */
+  k?: Float32Array;
+  rest?: Float32Array;
+}
+
+/**
+ * Retarget the bank's clips to a body built on a *different rig* with the same joint names (delta
+ * retargeting with rest-pose alignment, done once at load).
+ *
+ * The clips store each bone's local rotation on the reference skeleton. For a target bone `b`:
+ *   1. In the rest pose, rotate the target bone so it points where the reference bone points
+ *      (A_b: its direction to its main child is turned onto the reference's), so that, for example, an
+ *      A-pose arm matches the reference's T-pose arm.
+ *   2. C_b = W_ref(b)⁻¹ · A_b · W_body(b): the constant that turns the reference bone's world rotation
+ *      into the target's, so that W_body(t) = W_ref(t) · C_b (the target moves exactly like the
+ *      reference bone, measured from the aligned rest pose).
+ *   3. In local terms: q_body = C_parent⁻¹ · q_clip · C_b.
+ * Translations (the pelvis bob, falls and jumps) are mapped through the two parents' frames and scaled by
+ * hip height.
+ *
+ * Both skeletons must be in their rest pose, face +Z and have +Y up.
+ */
+export function retargetRig(bank: AnimationBank, refScene: THREE.Object3D, bodyScene: THREE.Object3D): Retarget {
+  refScene.updateMatrixWorld(true);
+  bodyScene.updateMatrixWorld(true);
+  const find = (scene: THREE.Object3D) => {
+    const m = new Map<string, THREE.Object3D>();
+    scene.traverse((o) => {
+      if ((o as THREE.Bone).isBone) m.set(o.name, o);
+    });
+    return m;
+  };
+  const refB = find(refScene),
+    bodyB = find(bodyScene);
+  const wq = (o: THREE.Object3D) => o.getWorldQuaternion(new THREE.Quaternion());
+  const wp = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
+  /** The child a bone points at (the next joint along its chain), present in both rigs. */
+  const PREFERRED: Record<string, string> = { pelvis: 'spine_01', spine_03: 'neck_01', hand_l: 'middle_01_l', hand_r: 'middle_01_r' };
+  const tip = (name: string): string | null => {
+    const pref = PREFERRED[name];
+    if (pref && refB.has(pref) && bodyB.has(pref)) return pref;
+    const b = bodyB.get(name)!;
+    for (const c of b.children) if ((c as THREE.Bone).isBone && refB.has(c.name)) return c.name;
+    return null;
+  };
+  // Alignment A per body bone, top-down so a bone without a chain child inherits its parent's.
+  const align = new Map<string, THREE.Quaternion>();
+  const alignOf = (o: THREE.Object3D): THREE.Quaternion => {
+    const known = align.get(o.name);
+    if (known) return known;
+    let a = new THREE.Quaternion();
+    if ((o as THREE.Bone).isBone && refB.has(o.name)) {
+      const t = tip(o.name);
+      if (t && o.name !== 'root') {
+        const dRef = wp(refB.get(t)!).sub(wp(refB.get(o.name)!)).normalize();
+        const dBody = wp(bodyB.get(t)!).sub(wp(o)).normalize();
+        a.setFromUnitVectors(dBody, dRef);
+      } else if (o.parent && (o.parent as THREE.Bone).isBone) a = alignOf(o.parent).clone();
+    }
+    align.set(o.name, a);
+    return a;
+  };
+  /** C for any object of the body (bone or not), from its counterpart in the reference. */
+  const corr = (o: THREE.Object3D): THREE.Quaternion => {
+    const ref = refB.get(o.name);
+    // A non-bone parent (the armature object): its counterpart is the reference armature object.
+    const refObj = ref ?? (o.name === bodyB.get('root')?.parent?.name ? refB.get('root')!.parent! : null);
+    if (!refObj) return new THREE.Quaternion();
+    return wq(refObj).invert().multiply(alignOf(o)).multiply(wq(o));
+  };
+  const nq = bank.quatBones.length,
+    np = bank.posBones.length;
+  const q = new Float32Array(nq * 4),
+    l = new Float32Array(nq * 4);
+  bank.quatBones.forEach((n, i) => {
+    const b = bodyB.get(n);
+    const c = b ? corr(b) : new THREE.Quaternion();
+    const lp = b?.parent ? corr(b.parent).invert() : new THREE.Quaternion();
+    q.set([c.x, c.y, c.z, c.w], i * 4);
+    l.set([lp.x, lp.y, lp.z, lp.w], i * 4);
+  });
+  const hip = (m: Map<string, THREE.Object3D>) => (m.get('thigh_l') ? wp(m.get('thigh_l')!).y : 1);
+  const ratio = hip(bodyB) / hip(refB);
+  const k = new Float32Array(np * 9),
+    rest = new Float32Array(np * 3),
+    p = new Float32Array(np * 3);
+  const m3 = (o: THREE.Object3D | null) => new THREE.Matrix3().setFromMatrix4(o ? o.matrixWorld : new THREE.Matrix4());
+  bank.posBones.forEach((n, i) => {
+    const b = bodyB.get(n),
+      r = refB.get(n);
+    if (!b) return;
+    rest.set([b.position.x, b.position.y, b.position.z], i * 3);
+    const K = m3(b.parent).invert().multiply(m3(r?.parent ?? null)).multiplyScalar(ratio);
+    k.set(K.elements, i * 9);
+  });
+  return { q, p, l, k, rest };
 }
 
 /**
@@ -260,6 +365,24 @@ export class PoseSampler {
         y = qa[o + 1] / l,
         z = qa[o + 2] / l,
         w = qa[o + 3] / l;
+      const L = this.retarget?.l;
+      if (L) {
+        // l · q · c, allocation-free.
+        const lx = L[o], ly = L[o + 1], lz = L[o + 2], lw = L[o + 3];
+        const ax = lw * x + lx * w + ly * z - lz * y,
+          ay = lw * y - lx * z + ly * w + lz * x,
+          az = lw * z + lx * y - ly * x + lz * w,
+          aw = lw * w - lx * x - ly * y - lz * z;
+        const R = this.retarget!.q;
+        const cx = R[o], cy = R[o + 1], cz = R[o + 2], cw = R[o + 3];
+        bone.quaternion.set(
+          aw * cx + ax * cw + ay * cz - az * cy,
+          aw * cy - ax * cz + ay * cw + az * cx,
+          aw * cz + ax * cy - ay * cx + az * cw,
+          aw * cw - ax * cx - ay * cy - az * cz,
+        );
+        continue;
+      }
       const R = this.retarget?.q;
       if (R) {
         // q · c (Hamilton product), written out to stay allocation-free.
@@ -277,10 +400,25 @@ export class PoseSampler {
     }
     const inv = 1 / total;
     const P = this.retarget?.p;
+    const K = this.retarget?.k,
+      REST = this.retarget?.rest,
+      RR = this.bank.posRest;
     for (let b = 0; b < np; b++) {
       const bone = this.pBones[b];
       if (!bone) continue;
       const o = b * 3;
+      if (K && REST) {
+        const dx = pa[o] * inv - RR[o],
+          dy = pa[o + 1] * inv - RR[o + 1],
+          dz = pa[o + 2] * inv - RR[o + 2];
+        const m = b * 9;
+        bone.position.set(
+          REST[o] + K[m] * dx + K[m + 3] * dy + K[m + 6] * dz,
+          REST[o + 1] + K[m + 1] * dx + K[m + 4] * dy + K[m + 7] * dz,
+          REST[o + 2] + K[m + 2] * dx + K[m + 5] * dy + K[m + 8] * dz,
+        );
+        continue;
+      }
       if (P) bone.position.set(pa[o] * inv + P[o], pa[o + 1] * inv + P[o + 1], pa[o + 2] * inv + P[o + 2]);
       else bone.position.set(pa[o] * inv, pa[o + 1] * inv, pa[o + 2] * inv);
     }

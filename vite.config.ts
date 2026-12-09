@@ -20,7 +20,7 @@ export default defineConfig({
     assetsDir: 'static',
     chunkSizeWarningLimit: 1200,
     rollupOptions: {
-      input: { main: 'index.html', anim: 'anim.html' },
+      input: { main: 'index.html', anim: 'anim.html', qa: 'qa.html' },
       output: {
         manualChunks(id: string) {
           if (id.includes('node_modules/three')) return 'three';

@@ -8,13 +8,17 @@
  * SPDX-License-Identifier: EPL-2.0
  */
 
-import { AnimationBank, bakeAnimations } from './clipSampler';
+import { AnimationBank, Retarget, bakeAnimations, retargetRig } from './clipSampler';
 import * as THREE from 'three';
 import { GLTFLoader, GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
-/** The two CC0 base bodies (same skeleton, different proportions). Purely visual: see {@link BodyAssets}. */
-export type BodyType = 'm' | 'f';
+/**
+ * The CC0 base bodies. `m` and `f` are the Quaternius bodies (same skeleton, different proportions); `mh` is
+ * the realistic MakeHuman-derived male footballer (its own rig, retargeted at load; see
+ * tools/third_party/makehuman/THIRD_PARTY_NOTICES.md). Purely visual: see {@link BodyAssets}.
+ */
+export type BodyType = 'm' | 'f' | 'mh';
 
 /**
  * Skeleton landmarks of one body in its bind pose (metres): where the kit shader's garment boundaries
@@ -41,6 +45,18 @@ export interface BodyAssets {
   gltf: GLTF;
   skins: { light: THREE.Texture; dark: THREE.Texture };
   fit: BodyFit;
+  /**
+   * Bodies on another rig (`mh`): clip retargeting computed once at load, the uniform scale that gives them
+   * the reference body's height, and the joint indices the kit shader needs (keeper gloves and sleeves).
+   * Their garments are separate pieces marked per vertex (`_region`) instead of painted on the skin.
+   */
+  rig?: {
+    retarget: Retarget;
+    scale: number;
+    joints: { handL: number; handR: number; lowerL: number; lowerR: number; upperL: number; upperR: number };
+    /** The CC0 hairstyles refitted to this head: rigged to its head joint, in its bind space. */
+    hair: Map<string, THREE.BufferGeometry>;
+  };
 }
 
 /**
@@ -51,7 +67,7 @@ export interface CharacterAssets {
   /** The reference body: the animations are baked against it, and the kit shader is calibrated to it. */
   body: GLTF;
   /** Every available body. `f` is missing if its file failed to load; players then use `m`. */
-  bodies: { m: BodyAssets; f?: BodyAssets };
+  bodies: { m: BodyAssets; f?: BodyAssets; mh?: BodyAssets };
   hair: Map<string, THREE.SkinnedMesh>;
   clips: Map<string, THREE.AnimationClip>;
   /** Clips baked for the lightweight pose sampler (see clipSampler.ts). */
@@ -121,6 +137,8 @@ export async function loadCharacterAssets(onProgress?: (f: number) => void): Pro
   // Football motion capture (retargeted GameplayFootball clips, public domain). Optional: without it the
   // footballers fall back to Open Clutch XI's procedural kicks, tackles and headers.
   const football = optional(loadModel(loader, base + 'anims_football.glb'));
+  // The realistic body (optional too: without it, squads fall back to the Quaternius bodies).
+  const realistic = optional(loadModel(loader, base + 'player_mh.glb'));
   const [body, hairGltf, anims, light, dark, bodyF, lightF, darkF] = await Promise.all([
     load(files[0], 0),
     load(files[1], 1),
@@ -158,6 +176,14 @@ export async function loadCharacterAssets(onProgress?: (f: number) => void): Pro
   const bank = bakeAnimations(body.scene, clips);
   const bodies: CharacterAssets['bodies'] = { m: { type: 'm', gltf: body, skins: { light, dark }, fit: measureBody(body) } };
   if (bodyF && lightF && darkF) bodies.f = { type: 'f', gltf: bodyF, skins: { light: lightF, dark: darkF }, fit: measureBody(bodyF, 1.395) };
+  const mh = await realistic;
+  if (mh) {
+    try {
+      bodies.mh = prepareRigBody(mh, body, bank, { light, dark }, hair);
+    } catch (err) {
+      console.warn('Realistic body could not be prepared; using the reference body instead.', err);
+    }
+  }
   return { body, bodies, hair, clips, bank, skins: { light, dark }, leftFootForward };
 }
 
@@ -172,16 +198,85 @@ export function canonicalBoneName(name: string, bodyBones: ReadonlySet<string>):
   return bodyBones.has(stripped) ? stripped : name;
 }
 
-/** Bind-pose landmarks of a body, from its bones and mesh bounds (see {@link BodyFit}). */
-export function measureBody(gltf: GLTF, chestBadgeY = 1.315): BodyFit {
+/**
+ * A body on another rig (the MakeHuman footballer): its retargeting, its scale to the reference height,
+ * its landmarks in its own bind (mesh) space, and the joints the kit shader reads.
+ */
+function prepareRigBody(gltf: GLTF, ref: GLTF, bank: AnimationBank, skins: BodyAssets['skins'], hairs: Map<string, THREE.SkinnedMesh>): BodyAssets {
+  const mesh = gltf.scene.getObjectByName('Body_LOD0') as THREE.SkinnedMesh | undefined;
+  if (!mesh?.isSkinnedMesh) throw new Error('player_mh.glb has no Body_LOD0');
+  const retarget = retargetRig(bank, ref.scene, gltf.scene);
+  const h = (g: GLTF) => new THREE.Box3().setFromObject(g.scene).max.y;
+  const names = mesh.skeleton.bones.map((b) => b.name);
+  const j = (n: string) => {
+    const i = names.indexOf(n);
+    if (i < 0) throw new Error(`player_mh.glb: missing joint ${n}`);
+    return i;
+  };
+  // The kit shader takes a hand and the 15 finger joints after it as the glove.
+  for (const side of ['l', 'r']) if (!names[j(`hand_${side}`) + 15]?.startsWith('thumb_03')) throw new Error('player_mh.glb: unexpected finger joint order');
+  // Hairstyles: each is rigged to the reference head alone. Move it from that head's bind position to this
+  // head's (scaled by head height, without rotating it: both heads face +Z, +Y up), and rig it to this head.
+  const head = j('Head');
+  const headTop = (g: THREE.BufferGeometry) => {
+    g.computeBoundingBox();
+    return g.boundingBox!.max.y;
+  };
+  const myHead = new THREE.Vector3().setFromMatrixPosition(mesh.skeleton.boneInverses[head].clone().invert());
+  const myScale = headTop(mesh.geometry) - myHead.y;
+  const hair = new Map<string, THREE.BufferGeometry>();
+  for (const [style, src] of hairs) {
+    const hairBones: string[] = (src.userData.boneNames as string[] | undefined) ?? src.skeleton.bones.map((b) => b.name);
+    const hi = hairBones.indexOf('Head');
+    if (hi < 0) continue;
+    const refHead = new THREE.Vector3().setFromMatrixPosition(src.skeleton.boneInverses[hi].clone().invert()).applyMatrix4(new THREE.Matrix4().copy(src.bindMatrix).invert());
+    const refBody = ref.scene.getObjectByName('Body_LOD0') as THREE.SkinnedMesh | undefined;
+    const refScale = refBody ? headTop(refBody.geometry) - refHead.y : myScale;
+    const k = myScale / refScale;
+    const g = src.geometry.clone();
+    g.applyMatrix4(src.bindMatrix);
+    g.translate(-refHead.x, -refHead.y, -refHead.z);
+    g.scale(k, k, k);
+    g.translate(myHead.x, myHead.y, myHead.z);
+    const n = g.getAttribute('position').count;
+    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(n * 4).map((_, i) => (i % 4 === 0 ? head : 0)), 4));
+    g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(new Float32Array(n * 4).map((_, i) => (i % 4 === 0 ? 1 : 0)), 4));
+    hair.set(style, g);
+  }
+  return {
+    type: 'mh',
+    gltf,
+    skins,
+    fit: measureBody(gltf, 1.315, mesh),
+    rig: {
+      retarget,
+      scale: h(ref) / h(gltf),
+      joints: { handL: j('hand_l'), handR: j('hand_r'), lowerL: j('lowerarm_l'), lowerR: j('lowerarm_r'), upperL: j('upperarm_l'), upperR: j('upperarm_r') },
+      hair,
+    },
+  };
+}
+
+/**
+ * Bind-pose landmarks of a body, from its bones and mesh bounds (see {@link BodyFit}). Measured in the space
+ * of `space` (the body mesh, whose bind positions the kit shader reads) when given, else in world space.
+ */
+export function measureBody(gltf: GLTF, chestBadgeY = 1.315, space?: THREE.Object3D): BodyFit {
   gltf.scene.updateMatrixWorld(true);
   const p = new THREE.Vector3();
+  const toSpace = space ? new THREE.Matrix4().copy(space.matrixWorld).invert() : null;
   const at = (bone: string): THREE.Vector3 => {
     const o = gltf.scene.getObjectByName(bone);
     if (!o) throw new Error(`Character body is missing the ${bone} bone`);
-    return o.getWorldPosition(p);
+    o.getWorldPosition(p);
+    return toSpace ? p.applyMatrix4(toSpace) : p;
   };
-  const top = new THREE.Box3().setFromObject(gltf.scene).max.y;
+  let top = new THREE.Box3().setFromObject(gltf.scene).max.y;
+  if (space && (space as THREE.Mesh).isMesh) {
+    const g = (space as THREE.Mesh).geometry;
+    g.computeBoundingBox();
+    top = g.boundingBox!.max.y;
+  }
   return {
     heights: [0, at('foot_l').y, at('calf_l').y, at('thigh_l').y, at('upperarm_l').y, at('neck_01').y, top],
     shoulderX: Math.abs(at('upperarm_l').x),

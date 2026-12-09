@@ -33,7 +33,8 @@ export const SQUAD_LABELS: Record<SquadMix, string> = { mixed: 'Mixed', women: '
  */
 export function bodyFor(mix: SquadMix, team: 0 | 1, index: number): BodyType {
   if (mix === 'women') return 'f';
-  if (mix === 'men') return 'm';
+  // Men's squads use the realistic MakeHuman body (it falls back to 'm' when that file is unavailable).
+  if (mix === 'men') return 'mh';
   return (index + team) % 2 === 0 ? 'm' : 'f';
 }
 
@@ -49,4 +50,6 @@ export type HairStyle = 'Hair_Buzzed' | 'Hair_BuzzedFemale' | 'Hair_SimpleParted
 export const HAIR_POOLS: Record<BodyType, readonly HairStyle[]> = {
   m: ['Hair_Buzzed', 'Hair_SimpleParted', 'Hair_Buzzed', 'Hair_Long', 'Hair_SimpleParted', 'Hair_Buzzed', 'Hair_SimpleParted', null, 'Hair_Buns', 'Hair_Long'],
   f: ['Hair_Long', 'Hair_Buns', 'Hair_SimpleParted', 'Hair_Long', 'Hair_Buns', 'Hair_BuzzedFemale', 'Hair_Long', 'Hair_SimpleParted', 'Hair_Buns', 'Hair_Long'],
+  // The realistic body: short and medium styles refitted to its head, or its own close crop (null).
+  mh: ['Hair_Buzzed', 'Hair_SimpleParted', null, 'Hair_Buzzed', 'Hair_SimpleParted', null, 'Hair_Long'],
 };

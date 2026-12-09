@@ -22,7 +22,7 @@ describe('team composition', () => {
       for (const team of [0, 1] as const) {
         const idx = [...Array(n).keys()];
         expect(idx.every((i) => bodyFor('women', team, i) === 'f')).toBe(true);
-        expect(idx.every((i) => bodyFor('men', team, i) === 'm')).toBe(true);
+        expect(idx.every((i) => bodyFor('men', team, i) === 'mh')).toBe(true); // men: the realistic MakeHuman body (falls back to 'm' at load)
         const mixed = new Set(idx.map((i) => bodyFor('mixed', team, i)));
         expect(mixed).toEqual(new Set(['m', 'f']));
       }

@@ -43,6 +43,8 @@ export interface Appearance {
   skin: 'light' | 'dark';
   /** Multiplies the skin texture for in-between tones. */
   skinTint: string;
+  /** The skin tone itself (sRGB hex), for bodies coloured without a skin texture (the realistic body). */
+  skinHex?: string;
   hair: HairStyle;
   beard: boolean;
   hairColour: string;
@@ -219,7 +221,9 @@ export class Footballer implements PlayerVisual {
     this.loopOffset = ((seed * 0.6180339) % 1) * 3;
     this.pivot.position.y = PIVOT_HEIGHT;
     this.model.position.y = -PIVOT_HEIGHT;
-    this.model.scale.set(look.build, look.height, look.build);
+    // Bodies on another rig are scaled to the reference body's height first.
+    const rs = bodyAssets.rig?.scale ?? 1;
+    this.model.scale.set(look.build * rs, look.height * rs, look.build * rs);
     this.pivot.add(this.model);
     this.root.add(this.pivot);
 
@@ -258,10 +262,17 @@ export class Footballer implements PlayerVisual {
     // Kit material on all body LODs; hair-coloured eyebrows.
     const srcMat = this.lods[0].material as THREE.MeshStandardMaterial;
     const skinMap = look.skin === 'light' ? bodyAssets.skins.light : bodyAssets.skins.dark;
-    const kitMat = createKitMaterial(srcMat, kit, atlas, cell, skinMap, new THREE.Color(look.skinTint), {
-      body: bodyAssets.fit,
-      reference: assets.bodies.m.fit,
-    });
+    const rig = bodyAssets.rig;
+    const kitMat = createKitMaterial(
+      srcMat,
+      kit,
+      atlas,
+      cell,
+      skinMap,
+      new THREE.Color(look.skinTint),
+      { body: bodyAssets.fit, reference: assets.bodies.m.fit },
+      rig ? { skin: new THREE.Color(look.skinHex ?? '#c58c62'), hair: new THREE.Color(look.hairColour), joints: rig.joints } : null,
+    );
     this.materials.push(kitMat);
     for (const l of this.lods) if (l) l.material = kitMat;
     for (const f of this.faceParts) {
@@ -273,7 +284,24 @@ export class Footballer implements PlayerVisual {
       }
     }
     // Hair: rebind the hairstyle meshes to this player's skeleton.
-    const styles = [look.hair, look.beard ? 'Hair_Beard' : null].filter(Boolean) as string[];
+    // Bodies on another rig: the hairstyle refitted to their head at load (no beard: it was modelled for the
+    // reference face). Their painted crop underneath takes the same colour.
+    if (rig && look.hair && bodyParent) {
+      const g = rig.hair.get(look.hair);
+      const src = assets.hair.get(look.hair);
+      if (g && src) {
+        const mat = (src.material as THREE.MeshStandardMaterial).clone();
+        mat.color.set(look.hairColour);
+        this.materials.push(mat);
+        const mesh = new THREE.SkinnedMesh(g, mat);
+        mesh.name = look.hair;
+        (bodyParent as THREE.Object3D).add(mesh);
+        mesh.bind(this.lods[0].skeleton, this.lods[0].bindMatrix);
+        mesh.frustumCulled = false;
+        this.hairMeshes.push(mesh);
+      }
+    }
+    const styles = rig ? [] : ([look.hair, look.beard ? 'Hair_Beard' : null].filter(Boolean) as string[]);
     for (const style of styles) {
       const src = assets.hair.get(style); // exact name: "Hair_Buzzed" must not match "Hair_BuzzedFemale"
       if (!src || !bodyParent) continue;
@@ -308,7 +336,7 @@ export class Footballer implements PlayerVisual {
     const qBones = bank.quatBones.map((n) => this.bones.get(n));
     const pBones = bank.posBones.map((n) => this.bones.get(n));
     // Measured now, while the cloned skeleton is still in its rest pose.
-    this.sampler = new PoseSampler(bank, qBones, pBones, retargetFor(bank, qBones, pBones));
+    this.sampler = new PoseSampler(bank, qBones, pBones, rig ? rig.retarget : retargetFor(bank, qBones, pBones));
     for (const [name, clip] of bank.clips) {
       const a = new BakedAction(clip);
       this.actions.set(name as ClipName, a);

@@ -99,6 +99,20 @@ export interface KitUniforms {
   uArmShift: { value: number };
   uArmFrom: { value: number };
   uChestY: { value: number };
+  uSkin: { value: THREE.Color };
+  uHair: { value: THREE.Color };
+  uJoints: { value: number[] };
+}
+
+/**
+ * For a body whose garments are separate pieces marked per vertex (`_region` attribute; the MakeHuman
+ * body, see tools/prepare-makehuman.mjs): the skin and hair colours, and the joints that make a
+ * goalkeeper's gloves and long sleeves (hand + its 15 finger joints, forearm) from the skin weights.
+ */
+export interface RigKit {
+  skin: THREE.Color;
+  hair: THREE.Color;
+  joints: { handL: number; handR: number; lowerL: number; lowerR: number };
 }
 
 /**
@@ -112,14 +126,17 @@ export function createKitMaterial(
   kit: KitSpec,
   atlas: THREE.Texture,
   cell: number,
-  skinMap: THREE.Texture,
+  skinMap: THREE.Texture | null,
   skinTint: THREE.Color,
   fit: { body: BodyFit; reference: BodyFit },
+  rig: RigKit | null = null,
 ): THREE.MeshStandardMaterial {
   const mat = source.clone();
-  mat.map = skinMap;
-  mat.color.copy(skinTint);
+  mat.map = rig ? null : skinMap;
+  mat.color.copy(rig ? new THREE.Color(1, 1, 1) : skinTint);
   mat.metalness = 0;
+  mat.vertexColors = false;
+  if (rig) mat.defines = { ...(mat.defines ?? {}), RIG_REGIONS: '' };
   const u: KitUniforms = {
     uShirt: { value: new THREE.Color(kit.shirt) },
     uShirt2: { value: new THREE.Color(kit.shirt2) },
@@ -138,6 +155,9 @@ export function createKitMaterial(
     uArmShift: { value: fit.reference.shoulderX - fit.body.shoulderX },
     uArmFrom: { value: fit.body.shoulderX },
     uChestY: { value: fit.body.chestBadgeY },
+    uSkin: { value: rig ? rig.skin.clone() : new THREE.Color(1, 1, 1) },
+    uHair: { value: rig ? rig.hair.clone() : new THREE.Color(0, 0, 0) },
+    uJoints: { value: rig ? [rig.joints.handL, rig.joints.handR, rig.joints.lowerL, rig.joints.lowerR] : [0, 0, 0, 0] },
   };
   mat.userData.kit = u;
   mat.onBeforeCompile = (shader) => {
@@ -148,6 +168,13 @@ export function createKitMaterial(
         `#include <common>
         uniform float uKeeper;
         varying vec3 vBind;
+        #ifdef RIG_REGIONS
+          attribute float _region;
+          uniform float uJoints[4];
+          // Flat: a triangle spanning two regions (skin and the hair crop) takes one, never an in-between code.
+          flat varying float vRegion;
+          varying float vHair;
+        #endif
         ${FIT_GLSL}
         ${REGION_GLSL}`,
       )
@@ -156,12 +183,29 @@ export function createKitMaterial(
         `#include <begin_vertex>
         // Everything downstream (regions, patterns, names, numbers) works in the reference body's space.
         vBind = fitBody(position);
+        #ifdef RIG_REGIONS
+        vRegion = _region;
+        // Smooth, unlike vRegion: the hairline blends instead of following the triangle edges.
+        vHair = abs(_region - 7.0) < 0.5 ? 1.0 : 0.0;
+        // Goalkeeper: gloves over the hands, long sleeves over the forearms (from the skin weights).
+        if (uKeeper > 0.5 && _region < 0.5) {
+          float hand = 0.0, arm = 0.0;
+          for (int k = 0; k < 4; k++) {
+            float ji = skinIndex[k];
+            float w = skinWeight[k];
+            if ((ji > uJoints[0] - 0.5 && ji < uJoints[0] + 15.5) || (ji > uJoints[1] - 0.5 && ji < uJoints[1] + 15.5)) hand += w;
+            else if (abs(ji - uJoints[2]) < 0.5 || abs(ji - uJoints[3]) < 0.5) arm += w;
+          }
+          vRegion = hand > 0.5 ? 5.0 : arm > 0.45 ? 1.0 : 0.0;
+        }
+        #else
         {
           // Garments sit slightly proud of the skin (shorts and boots more so).
           float r = kitRegion(vBind, uKeeper);
           float inflate = r == 1.0 ? 0.007 : r == 2.0 ? 0.016 : r == 3.0 ? 0.004 : r == 4.0 ? 0.01 : r == 5.0 ? 0.008 : 0.0;
           transformed += normal * inflate;
-        }`,
+        }
+        #endif`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -171,7 +215,12 @@ export function createKitMaterial(
         uniform float uPattern, uKeeper, uChestY;
         uniform sampler2D uAtlas;
         uniform vec2 uCell, uCrest;
+        uniform vec3 uSkin, uHair;
         varying vec3 vBind;
+        #ifdef RIG_REGIONS
+          flat varying float vRegion;
+          varying float vHair;
+        #endif
         float kitR;
         ${REGION_GLSL}
         float kHash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
@@ -188,8 +237,11 @@ export function createKitMaterial(
           // Collar band, cuffs and a side panel in the trim colour.
           float neckY = 1.485 - (p.z > 0.0 ? max(0.0, 0.055 - ax) * 1.6 : 0.0);
           float sleeveEnd = uKeeper > 0.5 ? 0.665 : 0.385;
+          #ifndef RIG_REGIONS
+          // (A body with separate garments has its own collar and cuff pieces.)
           if (p.y > neckY - 0.022 && !sleeve) c = uTrim;
           if (sleeve && ax > sleeveEnd - 0.022) c = uTrim;
+          #endif
           if (!sleeve && ax > 0.205 && ax < 0.235 && p.y < 1.3) c = mix(c, uTrim, 0.85);
           return c;
         }
@@ -203,7 +255,17 @@ export function createKitMaterial(
         `#include <map_fragment>
         {
           vec3 p = vBind;
-          kitR = kitRegion(p, uKeeper);
+          #ifdef RIG_REGIONS
+            kitR = floor(vRegion + 0.5);
+            if (kitR == 0.0 || kitR == 7.0) {
+              diffuseColor.rgb = mix(uSkin, uHair, smoothstep(0.3, 0.7, vHair));
+              kitR = 0.0;
+            }
+            else if (kitR == 6.0) diffuseColor.rgb = uTrim;
+            else if (kitR == 8.0) diffuseColor.rgb = vec3(0.035);
+          #else
+            kitR = kitRegion(p, uKeeper);
+          #endif
           if (kitR == 1.0) {
             vec3 c = shirtColour(p);
             // Name and number on the back (u runs to the player's right as seen from behind).
@@ -211,21 +273,26 @@ export function createKitMaterial(
               vec4 t = sampleCell(uCell, vec2(0.5 - p.x / 0.34, (p.y - 1.05) / 0.36));
               c = mix(c, t.rgb, t.a);
             }
-            // Small number on the right chest and the club crest on the left.
+            // Small number on the right chest and the club crest on the left. Seen from the front, the
+            // player's left (+x) is on the viewer's right, so u grows with x here (it was mirrored before).
             if (p.z > 0.04) {
-              vec4 n = sampleCell(uCell, vec2(0.5 - (p.x + 0.085) / 0.075, (p.y - uChestY) / 0.1 * 0.75));
+              vec4 n = sampleCell(uCell, vec2(0.5 + (p.x + 0.085) / 0.075, (p.y - uChestY) / 0.1 * 0.75));
               c = mix(c, n.rgb, n.a);
-              vec4 cr = sampleCell(uCrest, vec2(0.5 - (p.x - 0.085) / 0.075, (p.y - uChestY - 0.015) / 0.075));
+              vec4 cr = sampleCell(uCrest, vec2(0.5 + (p.x - 0.085) / 0.075, (p.y - uChestY - 0.015) / 0.075));
               c = mix(c, cr.rgb, cr.a);
             }
             diffuseColor.rgb = c;
           } else if (kitR == 2.0) {
             vec3 c = uShorts;
+            #ifndef RIG_REGIONS
             if (abs(abs(p.x) - 0.215) < 0.012) c = uTrim;
+            #endif
             diffuseColor.rgb = c;
           } else if (kitR == 3.0) {
             vec3 c = uSocks;
+            #ifndef RIG_REGIONS
             if (p.y > 0.43 && p.y < 0.45) c = uTrim;
+            #endif
             diffuseColor.rgb = c;
           } else if (kitR == 4.0) {
             // Boots: dark sole and a coloured upper.
@@ -258,7 +325,7 @@ export function createKitMaterial(
         #endif`,
       );
   };
-  mat.customProgramCacheKey = () => 'footballer-kit-v1';
+  mat.customProgramCacheKey = () => (rig ? 'footballer-kit-rig-v1' : 'footballer-kit-v1');
   return mat;
 }
 

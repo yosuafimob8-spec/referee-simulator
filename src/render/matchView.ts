@@ -136,12 +136,14 @@ function appearanceFor(seed: number, skinHex: string, body: BodyType, mensMatch 
   return {
     body,
     skin: dark ? 'dark' : 'light',
+    skinHex,
     skinTint: '#' + tint.getHexString(),
     hair: pool[Math.floor(r(1) * pool.length)],
     beard: body === 'm' && r(2) < 0.3,
     hairColour: HAIR_COLOURS[Math.floor(r(3) * HAIR_COLOURS.length)],
     height: 0.95 + r(4) * 0.09,
-    build: mensMatch ? 1.00 + r(5) * 0.13 : 0.96 + r(5) * 0.08,
+    // The realistic body is already athletic: only a little build variation on it.
+    build: body === 'mh' ? 0.97 + r(5) * 0.06 : mensMatch ? 1.0 + r(5) * 0.13 : 0.96 + r(5) * 0.08,
   };
 }
 
